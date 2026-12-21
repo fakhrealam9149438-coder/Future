@@ -40,24 +40,24 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   if (raw.includes("API_KEY_INVALID") || raw.includes("PERMISSION_DENIED") || raw.includes("403")) {
     return {
       status: 403,
-      message: "Gemini API कुंजी मान्य नहीं है। कृपया Settings > Secrets में जाकर अपनी GEMINI_API_KEY जाँचें।",
+      message: `HTTP 403: Gemini API key invalid or denied — ${raw}`,
     };
   }
   if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes("429")) {
     return {
       status: 429,
-      message: "Gemini API की सीमा पूरी हो गई है। कृपया कुछ सेकंड रुककर दोबारा प्रयास करें।",
+      message: `HTTP 429: Gemini rate limit / quota exceeded — ${raw}`,
     };
   }
   if (raw.includes("NOT_FOUND") || raw.includes("404")) {
     return {
       status: 404,
-      message: `मॉडल ${resolveGeminiModel().full} उपलब्ध नहीं मिला। कृपया API सेटिंग्स जाँचें।`,
+      message: `HTTP 404: Model ${resolveGeminiModel().full} not found — ${raw}`,
     };
   }
   return {
     status: 500,
-    message: raw || "Gemini से जुड़ने में समस्या आई। कृपया फिर से प्रयास करें।",
+    message: raw ? `HTTP 500: ${raw}` : "HTTP 500: Gemini request failed.",
   };
 }
 
@@ -154,7 +154,7 @@ function formatMemoryVaultContext(
   };
 }
 
-async function handleAssistantTask(ai: GoogleGenAI, body: Record<string, unknown>) {
+async function handleAssistantTask(ai: GoogleGenAI | null, body: Record<string, unknown>) {
   const { message, language, history, channelName, niche, memoryVault } = body;
   if (typeof message !== "string" || !message.trim()) {
     return { status: 400, payload: { error: "कृपया कोई संदेश या प्रश्न लिखें।" } };
@@ -251,7 +251,7 @@ async function handleAssistantTask(ai: GoogleGenAI, body: Record<string, unknown
     const orKey = (process.env.OPENROUTER_API_KEY || "").trim();
     if (orKey && orKey !== "MY_OPENROUTER_API_KEY") {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15000);
+      const timer = setTimeout(() => controller.abort(), 18000);
       try {
         const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
           method: "POST",
@@ -274,15 +274,18 @@ async function handleAssistantTask(ai: GoogleGenAI, body: Record<string, unknown
           }),
           signal: controller.signal,
         });
+        const rawOr = await resp.text();
+        let json: { model?: string; error?: { message?: string }; choices?: Array<{ message?: { content?: string } }> } | null = null;
+        try {
+          json = JSON.parse(rawOr);
+        } catch {
+          json = null;
+        }
         if (resp.status === 401 || resp.status === 403) {
-          fallbackNotice = "OpenRouter key invalid hai, isliye Gemini (gemini-3.5-flash-lite) ne jawab diya hai.";
+          fallbackNotice = `OpenRouter HTTP ${resp.status}: ${json?.error?.message || "Invalid key"} — Gemini fallback use hua.`;
         } else if (resp.status === 429) {
-          fallbackNotice = "OpenRouter rate limit poora ho gaya, isliye Gemini (gemini-3.5-flash-lite) ne jawab diya hai.";
+          fallbackNotice = `OpenRouter HTTP 429: ${json?.error?.message || "Rate limit"} — Gemini fallback use hua.`;
         } else if (resp.ok) {
-          const json = (await resp.json()) as {
-            model?: string;
-            choices?: Array<{ message?: { content?: string } }>;
-          };
           const textOut = json?.choices?.[0]?.message?.content?.trim();
           if (textOut) {
             const resolvedModel =
@@ -301,20 +304,29 @@ async function handleAssistantTask(ai: GoogleGenAI, body: Record<string, unknown
               },
             };
           }
-          fallbackNotice = "OpenRouter Auto Free abhi available nahi hai, isliye Gemini (gemini-3.5-flash-lite) ne jawab diya hai.";
+          fallbackNotice = "OpenRouter returned empty content — Gemini fallback use hua.";
         } else {
-          fallbackNotice = "OpenRouter Auto Free abhi available nahi hai, isliye Gemini (gemini-3.5-flash-lite) ne jawab diya hai.";
+          fallbackNotice = `OpenRouter HTTP ${resp.status}: ${json?.error?.message || rawOr.slice(0, 140)} — Gemini fallback use hua.`;
         }
-      } catch {
-        fallbackNotice = "OpenRouter Auto Free abhi available nahi hai, isliye Gemini (gemini-3.5-flash-lite) ne jawab diya hai.";
+      } catch (orErr) {
+        fallbackNotice = `OpenRouter error (${orErr instanceof Error ? orErr.message : String(orErr)}) — Gemini fallback use hua.`;
       } finally {
         clearTimeout(timer);
       }
     } else {
-      fallbackNotice = "OPENROUTER_API_KEY set nahi hai, isliye Gemini (gemini-3.5-flash-lite) ne jawab diya hai.";
+      fallbackNotice = "OPENROUTER_API_KEY set nahi hai — Gemini fallback use hua.";
     }
   } else if (attachment && requestedModelId !== "gemini") {
     fallbackNotice = "Photo/PDF solve karne ke liye Future Verse Vision (Gemini) use hua hai.";
+  }
+
+  if (!ai) {
+    return {
+      status: 503,
+      payload: {
+        error: `GEMINI_API_KEY is missing in server environment variables${fallbackNotice ? ` (${fallbackNotice})` : ""}.`,
+      },
+    };
   }
 
   let interaction: { output_text?: string };
@@ -385,59 +397,84 @@ async function handleAssistantTask(ai: GoogleGenAI, body: Record<string, unknown
       output_text: vJson?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("").trim(),
     };
   } else {
-    interaction = await callWithRetry(() =>
-      ai.interactions.create({
-        model: resolveGeminiModel().id,
-        input: promptInput,
-        system_instruction: systemInstruction,
-        store: false,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: {
-            type: "object",
-            properties: {
-              reply: {
-                type: "string",
-                description: "Warm, natural reply matching user language/script and ending with EXACTLY ONE matching emoji.",
-              },
-              expression: {
-                type: "string",
-                enum: ["neutral", "happy", "excited", "focused"],
-              },
-              action: {
+    const primaryModel = resolveGeminiModel().id;
+    const candidates = Array.from(new Set([primaryModel, "gemini-2.5-flash", "gemini-3.5-flash-lite"]));
+    let lastErr: unknown;
+    let won = false;
+    interaction = {};
+    for (let i = 0; i < candidates.length; i++) {
+      const mId = candidates[i];
+      try {
+        interaction = await callWithRetry(() =>
+          ai.interactions.create({
+            model: mId,
+            input: promptInput,
+            system_instruction: systemInstruction,
+            store: false,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: {
                 type: "object",
                 properties: {
-                  type: {
+                  reply: {
                     type: "string",
-                    enum: ["none", "open_tab", "generate_metadata", "create_video_scenes"],
+                    description: "Warm, natural reply matching user language/script and ending with EXACTLY ONE matching emoji.",
                   },
-                  tab: {
+                  expression: {
                     type: "string",
-                    enum: ["assistant", "code", "photo", "seo", "metadata", "video", "scene4d", "thumbnail", "history", "planner", "memory"],
+                    enum: ["neutral", "happy", "excited", "focused"],
                   },
-                  topic: { type: "string" },
-                  format: {
+                  action: {
+                    type: "object",
+                    properties: {
+                      type: {
+                        type: "string",
+                        enum: ["none", "open_tab", "generate_metadata", "create_video_scenes"],
+                      },
+                      tab: {
+                        type: "string",
+                        enum: ["assistant", "code", "photo", "seo", "metadata", "video", "scene4d", "thumbnail", "history", "planner", "memory"],
+                      },
+                      topic: { type: "string" },
+                      format: {
+                        type: "string",
+                        enum: ["short", "long"],
+                      },
+                    },
+                    required: ["type"],
+                  },
+                  ideas: {
+                    type: "array",
+                    items: { type: "string" },
+                  },
+                  rememberedFact: {
                     type: "string",
-                    enum: ["short", "long"],
+                    description: "A concise 1-sentence fact/rule to remember when user asks, otherwise empty string.",
                   },
                 },
-                required: ["type"],
-              },
-              ideas: {
-                type: "array",
-                items: { type: "string" },
-              },
-              rememberedFact: {
-                type: "string",
-                description: "A concise 1-sentence fact/rule to remember when user asks, otherwise empty string.",
+                required: ["reply", "expression", "action", "ideas", "rememberedFact"],
               },
             },
-            required: ["reply", "expression", "action", "ideas", "rememberedFact"],
-          },
-        },
-      })
-    );
+          })
+        );
+        if (i > 0 && !fallbackNotice) {
+          fallbackNotice = `${primaryModel} unavailable tha, isliye ${mId} ne jawab diya hai.`;
+        }
+        modelUsed = `Future Verse Smart (${mId})`;
+        won = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/404|NOT_FOUND|429|RESOURCE_EXHAUSTED|500|503|not supported/i.test(msg)) {
+          throw err;
+        }
+      }
+    }
+    if (!won) {
+      throw lastErr || new Error("All Gemini candidate models failed.");
+    }
   }
 
   const text = interaction.output_text?.trim();
@@ -1206,12 +1243,6 @@ app.post("/api/gemini", async (req, res) => {
   }
 
   const ai = getGeminiClient();
-  if (!ai) {
-    res.status(503).json({
-      error: "सर्वर पर GEMINI_API_KEY सेट नहीं है। कृपया Settings > Secrets में कुंजी जोड़ें।",
-    });
-    return;
-  }
   const task =
     body.task === "metadata"
       ? "metadata"
@@ -1229,22 +1260,29 @@ app.post("/api/gemini", async (req, res) => {
       ? "image"
       : "assistant";
 
+  if (!ai && task !== "assistant") {
+    res.status(503).json({
+      error: "GEMINI_API_KEY is missing in server environment variables. Please add GEMINI_API_KEY in Settings > Secrets.",
+    });
+    return;
+  }
+
   try {
     const out =
       task === "metadata"
-        ? await handleMetadataTask(ai, body)
+        ? await handleMetadataTask(ai!, body)
         : task === "youtube_seo"
-        ? await handleYouTubeSeoTask(ai, body)
+        ? await handleYouTubeSeoTask(ai!, body)
         : task === "scene4d"
-        ? await handleScene4DTask(ai, body)
+        ? await handleScene4DTask(ai!, body)
         : task === "scene_blueprint"
-        ? await handleSceneBlueprintTask(ai, body)
+        ? await handleSceneBlueprintTask(ai!, body)
         : task === "video_package"
-        ? await handleVideoPackageTask(ai, body)
+        ? await handleVideoPackageTask(ai!, body)
         : task === "code_studio"
-        ? await handleCodeStudioTask(ai, body)
+        ? await handleCodeStudioTask(ai!, body)
         : task === "image"
-        ? await handleImageTask(ai, body)
+        ? await handleImageTask(ai!, body)
         : await handleAssistantTask(ai, body);
     res.status(out.status).json(out.payload);
   } catch (err) {

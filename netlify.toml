@@ -10,11 +10,13 @@
   from = "/api/gemini"
   to = "/.netlify/functions/gemini"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/.netlify/functions/*"
   to = "/.netlify/functions/:splat"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/*"

@@ -1,11 +1,14 @@
 const DEFAULT_GEMINI_MODEL = "models/gemini-3.5-flash-lite";
+const FALLBACK_GEMINI_MODELS = ["models/gemini-2.5-flash", "models/gemini-3.5-flash-lite"];
 const IMAGE_MODEL_ID = "gemini-3.1-flash-lite-image";
 
-function resolveGeminiEndpoint(env = process.env) {
-  const raw = (env.GEMINI_MODEL || "").trim();
-  const selected = raw && raw !== "MY_GEMINI_MODEL" ? raw : DEFAULT_GEMINI_MODEL;
-  const modelPath = selected.startsWith("models/") ? selected : `models/${selected}`;
-  return `https://generativelanguage.googleapis.com/v1beta/${modelPath}:generateContent`;
+function getGeminiModelCandidates(env = process.env) {
+  const safeEnv = env && typeof env === "object" ? env : {};
+  const raw = String(safeEnv.GEMINI_MODEL || "").trim();
+  const primaryRaw = raw && raw !== "MY_GEMINI_MODEL" ? raw : DEFAULT_GEMINI_MODEL;
+  const normalize = (m) => (m.startsWith("models/") ? m : `models/${m}`);
+  const list = [normalize(primaryRaw), ...FALLBACK_GEMINI_MODELS];
+  return Array.from(new Set(list));
 }
 
 function setJsonHeaders(res) {
@@ -705,10 +708,10 @@ const OPENROUTER_MODELS = {
 
 async function callOpenRouterChat(openRouterKey, modelId, built) {
   const cfg = OPENROUTER_MODELS[modelId];
-  if (!cfg) return { result: null, reason: "unavailable" };
+  if (!cfg) return { result: null, reason: "unavailable", status: 500, detail: "Unknown OpenRouter model" };
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), 18000);
   try {
     const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
@@ -719,7 +722,7 @@ async function callOpenRouterChat(openRouterKey, modelId, built) {
         "X-Title": "Future Verse AI",
       },
       body: JSON.stringify({
-        model: cfg.model,
+        model: "openrouter/free",
         temperature: 0.7,
         messages: [
           {
@@ -731,16 +734,32 @@ async function callOpenRouterChat(openRouterKey, modelId, built) {
       }),
       signal: controller.signal,
     });
+    const rawResp = await resp.text();
+    const data = safeParseJson(rawResp);
     if (resp.status === 401 || resp.status === 403) {
-      return { result: null, reason: "invalid_key" };
+      return {
+        result: null,
+        reason: "invalid_key",
+        status: resp.status,
+        detail: data?.error?.message || `OpenRouter HTTP ${resp.status} (invalid/unauthorized key)`,
+      };
     }
     if (resp.status === 429) {
-      return { result: null, reason: "rate_limit" };
+      return {
+        result: null,
+        reason: "rate_limit",
+        status: 429,
+        detail: data?.error?.message || "OpenRouter HTTP 429 (rate limit exceeded)",
+      };
     }
     if (!resp.ok) {
-      return { result: null, reason: "unavailable" };
+      return {
+        result: null,
+        reason: "unavailable",
+        status: resp.status,
+        detail: data?.error?.message || `OpenRouter HTTP ${resp.status}`,
+      };
     }
-    const data = safeParseJson(await resp.text());
     const content = data?.choices?.[0]?.message?.content;
     if (typeof content === "string" && content.trim()) {
       const resolvedModel =
@@ -757,11 +776,18 @@ async function callOpenRouterChat(openRouterKey, modelId, built) {
           modelUsed: resolvedModel,
         },
         reason: null,
+        status: 200,
+        detail: "",
       };
     }
-    return { result: null, reason: "unavailable" };
-  } catch {
-    return { result: null, reason: "unavailable" };
+    return { result: null, reason: "unavailable", status: 502, detail: "OpenRouter returned empty content" };
+  } catch (err) {
+    return {
+      result: null,
+      reason: "unavailable",
+      status: 502,
+      detail: err instanceof Error ? err.message : "OpenRouter request failed",
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -907,15 +933,11 @@ export async function processGeminiRequest(body, env = process.env) {
     return { status: 200, payload: { ok: true } };
   }
 
-  const apiKey = (env.GEMINI_API_KEY || "").trim();
-  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
-    return {
-      status: 503,
-      payload: {
-        error: "सर्वर पर GEMINI_API_KEY सेट नहीं है। कृपया होस्टिंग Environment Variables में GEMINI_API_KEY जोड़ें।",
-      },
-    };
-  }
+  const safeEnv = env && typeof env === "object" ? env : {};
+  const apiKey = String(safeEnv.GEMINI_API_KEY || (typeof process !== "undefined" ? process.env?.GEMINI_API_KEY : "") || "").trim();
+  const hasValidGeminiKey = Boolean(apiKey && apiKey !== "MY_GEMINI_API_KEY");
+  const openRouterKey = String(safeEnv.OPENROUTER_API_KEY || (typeof process !== "undefined" ? process.env?.OPENROUTER_API_KEY : "") || "").trim();
+  const hasValidOpenRouterKey = Boolean(openRouterKey && openRouterKey !== "MY_OPENROUTER_API_KEY");
 
   const task =
     body.task === "metadata"
@@ -935,6 +957,14 @@ export async function processGeminiRequest(body, env = process.env) {
       : "assistant";
 
   if (task === "image") {
+    if (!hasValidGeminiKey) {
+      return {
+        status: 503,
+        payload: {
+          error: "GEMINI_API_KEY is missing in server environment variables. Please add GEMINI_API_KEY in Netlify/hosting settings.",
+        },
+      };
+    }
     return handleImageGeneration(apiKey, body);
   }
 
@@ -965,30 +995,42 @@ export async function processGeminiRequest(body, env = process.env) {
   const requestedModelId = typeof body.modelId === "string" ? body.modelId : "gemini";
   let fallbackNotice = "";
   let modelUsed = "Future Verse Smart (Gemini)";
+  let openRouterFailureDetail = "";
 
-  // Route non-Gemini text chat to OpenRouter Auto Free if configured (attachments ALWAYS go to Gemini Vision)
+  // Route non-Gemini text chat to OpenRouter Auto Free if requested (attachments ALWAYS go to Gemini Vision)
   if (task === "assistant" && !attachment && requestedModelId === "openrouter/free") {
-    const openRouterKey = (env.OPENROUTER_API_KEY || "").trim();
-    if (openRouterKey && openRouterKey !== "MY_OPENROUTER_API_KEY") {
+    if (hasValidOpenRouterKey) {
       const orOutcome = await callOpenRouterChat(openRouterKey, requestedModelId, built);
       if (orOutcome.result) {
         return { status: 200, payload: orOutcome.result };
       }
+      openRouterFailureDetail = orOutcome.detail || `HTTP ${orOutcome.status}`;
       if (orOutcome.reason === "invalid_key") {
-        fallbackNotice = "OpenRouter key invalid hai, isliye Gemini (gemini-3.5-flash-lite) ne jawab diya hai.";
+        fallbackNotice = `OpenRouter key invalid (${openRouterFailureDetail}), isliye Gemini fallback use hua.`;
       } else if (orOutcome.reason === "rate_limit") {
-        fallbackNotice = "OpenRouter rate limit poora ho gaya, isliye Gemini (gemini-3.5-flash-lite) ne jawab diya hai.";
+        fallbackNotice = `OpenRouter rate limit (${openRouterFailureDetail}), isliye Gemini fallback use hua.`;
       } else {
-        fallbackNotice = "OpenRouter Auto Free abhi available nahi hai, isliye Gemini (gemini-3.5-flash-lite) ne jawab diya hai.";
+        fallbackNotice = `OpenRouter Auto Free unavailable (${openRouterFailureDetail}), isliye Gemini fallback use hua.`;
       }
     } else {
-      fallbackNotice = "OPENROUTER_API_KEY set nahi hai, isliye Gemini (gemini-3.5-flash-lite) ne jawab diya hai.";
+      openRouterFailureDetail = "OPENROUTER_API_KEY is not configured";
+      fallbackNotice = "OPENROUTER_API_KEY set nahi hai, isliye Gemini fallback use hua.";
     }
   } else if (task === "assistant" && attachment && requestedModelId !== "gemini") {
     fallbackNotice = "Photo/PDF solve karne ke liye Future Verse Vision (Gemini) use hua hai.";
     modelUsed = "Future Verse Vision (Gemini)";
   } else if (task === "assistant" && attachment) {
     modelUsed = "Future Verse Vision (Gemini)";
+  }
+
+  if (!hasValidGeminiKey) {
+    const extra = openRouterFailureDetail ? ` (OpenRouter: ${openRouterFailureDetail})` : "";
+    return {
+      status: 503,
+      payload: {
+        error: `GEMINI_API_KEY is missing in server environment variables${extra}. Please set GEMINI_API_KEY (or OPENROUTER_API_KEY for OpenRouter Auto Free) in hosting settings.`,
+      },
+    };
   }
 
   const userParts = [{ text: built.promptInput }];
@@ -1001,56 +1043,95 @@ export async function processGeminiRequest(body, env = process.env) {
     });
   }
 
-  const endpoint = resolveGeminiEndpoint(env);
-  const geminiRes = await fetch(`${endpoint}?key=${encodeURIComponent(apiKey)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: built.systemInstruction }],
-      },
-      contents: [
-        {
-          role: "user",
-          parts: userParts,
-        },
-      ],
-      generationConfig: {
-        temperature: 0.75,
-        maxOutputTokens: 8192,
-        responseMimeType: "application/json",
-        responseSchema: built.responseSchema,
-      },
-    }),
-  });
+  const modelCandidates = getGeminiModelCandidates(safeEnv);
+  let lastStatus = 500;
+  let lastErrorMsg = "Gemini API request failed.";
+  let parsedEnvelope = null;
+  let winningModel = modelCandidates[0];
 
-  const rawText = await geminiRes.text();
-  const parsedEnvelope = safeParseJson(rawText);
-
-  if (!geminiRes.ok) {
-    const apiMsg = parsedEnvelope?.error?.message || "";
-    if (geminiRes.status === 400 || geminiRes.status === 401 || geminiRes.status === 403) {
-      return {
-        status: 403,
-        payload: {
-          error: "सर्वर की Gemini API Key अमान्य है। कृपया GEMINI_API_KEY जाँचें।",
-        },
-      };
+  for (let i = 0; i < modelCandidates.length; i++) {
+    const candidateModel = modelCandidates[i];
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/${candidateModel}:generateContent`;
+    let geminiRes;
+    let rawText = "";
+    try {
+      geminiRes = await fetch(`${endpoint}?key=${encodeURIComponent(apiKey)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: built.systemInstruction }],
+          },
+          contents: [
+            {
+              role: "user",
+              parts: userParts,
+            },
+          ],
+          generationConfig: {
+            temperature: 0.75,
+            maxOutputTokens: 8192,
+            responseMimeType: "application/json",
+            responseSchema: built.responseSchema,
+          },
+        }),
+      });
+      rawText = await geminiRes.text();
+    } catch (fetchErr) {
+      lastStatus = 502;
+      lastErrorMsg = `Gemini fetch failed (${candidateModel}): ${fetchErr instanceof Error ? fetchErr.message : String(fetchErr)}`;
+      continue;
     }
-    if (geminiRes.status === 429) {
-      return {
-        status: 429,
-        payload: {
-          error: "Gemini API की सीमा पूरी हो गई है। कृपया कुछ सेकंड रुककर दोबारा प्रयास करें।",
-        },
-      };
+
+    const envJson = safeParseJson(rawText);
+    if (geminiRes.ok) {
+      parsedEnvelope = envJson;
+      winningModel = candidateModel;
+      if (i > 0 && !fallbackNotice && task === "assistant") {
+        fallbackNotice = `${modelCandidates[0].replace(/^models\//, "")} unavailable tha, isliye ${candidateModel.replace(/^models\//, "")} ne jawab diya hai.`;
+      }
+      break;
+    }
+
+    const apiMsg = envJson?.error?.message || rawText.trim().slice(0, 240) || `HTTP ${geminiRes.status}`;
+    lastStatus = geminiRes.status || 500;
+    lastErrorMsg = `Gemini (${candidateModel.replace(/^models\//, "")}) HTTP ${lastStatus}: ${apiMsg}`;
+
+    // Retry next fallback model on NOT_FOUND (404), rate limit (429), transient (500/503), or unsupported model 400
+    const canFallback =
+      lastStatus === 404 ||
+      lastStatus === 429 ||
+      lastStatus === 500 ||
+      lastStatus === 503 ||
+      (lastStatus === 400 && /model|not found|not supported/i.test(apiMsg));
+
+    if (!canFallback) {
+      break;
+    }
+  }
+
+  if (!parsedEnvelope) {
+    // If Gemini failed on assistant text chat and OpenRouter wasn't already tried, offer automatic OpenRouter fallback when configured
+    if (task === "assistant" && !attachment && requestedModelId !== "openrouter/free" && hasValidOpenRouterKey) {
+      const orBackup = await callOpenRouterChat(openRouterKey, "openrouter/free", built);
+      if (orBackup.result) {
+        return {
+          status: 200,
+          payload: {
+            ...orBackup.result,
+            fallbackNotice: `Gemini error (${lastErrorMsg}), isliye OpenRouter Auto Free ne jawab diya hai.`,
+          },
+        };
+      }
     }
     return {
-      status: geminiRes.status || 500,
-      payload: {
-        error: apiMsg || "Gemini API से उत्तर प्राप्त करने में समस्या आई।",
-      },
+      status: lastStatus,
+      payload: { error: lastErrorMsg },
     };
+  }
+
+  if (task === "assistant") {
+    modelUsed = `${modelUsed.replace(/\s*\(Gemini\)$/, "")} (${winningModel.replace(/^models\//, "")})`;
   }
 
   const candidateText =
@@ -1064,7 +1145,7 @@ export async function processGeminiRequest(body, env = process.env) {
     return {
       status: 502,
       payload: {
-        error: "Gemini से वैध JSON उत्तर प्राप्त नहीं हुआ। कृपया फिर से प्रयास करें।",
+        error: `Gemini (${winningModel.replace(/^models\//, "")}) returned invalid JSON: ${candidateText.slice(0, 180) || "empty output"}`,
       },
     };
   }

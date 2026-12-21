@@ -54,28 +54,32 @@ async function callServerGemini<T>(payload: Record<string, unknown>): Promise<T>
       },
       body: JSON.stringify(payload),
     });
-  } catch {
-    throw new Error(
-      "AI सर्वर से कनेक्शन नहीं हो पा रहा है। कृपया अपना इंटरनेट जाँचें और दोबारा प्रयास करें।"
-    );
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Network Error (${VERCEL_GEMINI_ENDPOINT}): ${detail}`);
   }
 
   const rawText = await response.text();
   if (rawText.trimStart().startsWith("<")) {
+    const titleMatch = rawText.match(/<title[^>]*>([^<]+)<\/title>/i);
+    const titleHint = titleMatch ? ` — ${titleMatch[1].trim()}` : "";
     throw new Error(
-      "AI सेवा अभी उपलब्ध नहीं है। कृपया कुछ देर बाद दोबारा प्रयास करें।"
+      `HTTP ${response.status}: Backend route ${VERCEL_GEMINI_ENDPOINT} returned HTML instead of JSON${titleHint}. Check Netlify function deployment & redirects.`
     );
   }
 
-  const parsed = safeParseJson<T & { error?: string }>(rawText);
+  const parsed = safeParseJson<T & { error?: string; details?: string }>(rawText);
   if (!parsed) {
-    throw new Error("सर्वर से सही JSON डेटा प्राप्त नहीं हुआ। कृपया फिर से प्रयास करें।");
+    const snippet = rawText.trim().slice(0, 180) || "Empty response body";
+    throw new Error(`HTTP ${response.status}: Invalid JSON from server — ${snippet}`);
   }
 
   if (!response.ok) {
-    throw new Error(
-      parsed.error || `AI अनुरोध में त्रुटि (${response.status})। कृपया दोबारा प्रयास करें।`
-    );
+    const backendMsg = parsed.error || parsed.details || rawText.trim().slice(0, 200) || "Request failed";
+    const prefixed = /^HTTP\s+\d{3}/i.test(backendMsg)
+      ? backendMsg
+      : `HTTP ${response.status}: ${backendMsg}`;
+    throw new Error(prefixed);
   }
 
   return parsed;
