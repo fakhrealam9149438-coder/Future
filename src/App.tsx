@@ -12,12 +12,18 @@ import {
   Lock,
   Megaphone,
   Menu,
+  Moon,
   Palette,
+  Search,
   Settings as SettingsIcon,
   Sparkles,
+  Sun,
   TrendingUp,
   Trophy,
+  Volume2,
+  VolumeX,
   Wand2,
+  Workflow,
   X,
 } from "lucide-react";
 import {
@@ -83,6 +89,9 @@ import { YouTubeSeoView } from "./components/YouTubeSeoView";
 import { HistoryView } from "./components/HistoryView";
 import { CodeStudioView } from "./components/CodeStudioView";
 import { CreatorToolsHubView } from "./components/CreatorToolsHubView";
+import { AgentsHubView } from "./components/AgentsHubView";
+import { CommandPaletteModal } from "./components/CommandPaletteModal";
+import { ParticleBackground, SectionCurveDivider } from "./components/ParticleBackground";
 import { ChatExtrasModal, ExtrasModalMode } from "./components/ChatExtrasModal";
 import { DevPasscodeGate } from "./components/DevControlPanel";
 import { FutureVerseAvatar } from "./components/FutureVerseAvatar";
@@ -91,6 +100,7 @@ import { PWAInstallButton } from "./components/PWAInstallButton";
 import { useLiveDevConfig } from "./utils/devConfigStore";
 import { useDailyUsage } from "./utils/usageLimits";
 import { STUDIO_THEMES, useStudioTheme } from "./utils/themeStore";
+import { playUiClick, useUiSound } from "./utils/uiSound";
 import { videoPackageTo4DScenes } from "./utils/videoIntent";
 
 const NAV_ITEMS: Array<{
@@ -100,12 +110,13 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "assistant", label: "Future Verse AI", shortLabel: "Chat", icon: Bot },
+  { id: "agents", label: "11 AI Agents Hub", shortLabel: "Agents", icon: Workflow },
   { id: "code", label: "Code Studio", shortLabel: "Code", icon: Code2 },
-  { id: "scene4d", label: "3D/4D Studio", shortLabel: "3D/4D Video", icon: Box },
+  { id: "scene4d", label: "3D/4D Studio", shortLabel: "3D/4D", icon: Box },
   { id: "photo", label: "Photo Generator", shortLabel: "Photo", icon: Wand2 },
   { id: "creator", label: "Creator Tools", shortLabel: "Creator", icon: Sparkles },
   { id: "seo", label: "YouTube SEO", shortLabel: "SEO", icon: TrendingUp },
-  { id: "thumbnail", label: "Thumbnail Maker", shortLabel: "Thumbnail", icon: ImageIcon },
+  { id: "thumbnail", label: "Thumbnail Maker", shortLabel: "Thumb", icon: ImageIcon },
   { id: "history", label: "History", shortLabel: "History", icon: History },
   { id: "metadata", label: "Title & Script", shortLabel: "Script", icon: FileText },
   { id: "video", label: "Motion Video", shortLabel: "Video", icon: Clapperboard },
@@ -114,19 +125,33 @@ const NAV_ITEMS: Array<{
 ];
 
 // Clean 5-item mobile bottom navigation bar
-const MOBILE_BOTTOM_TABS: StudioTab[] = ["assistant", "scene4d", "photo", "thumbnail", "history"];
+const MOBILE_BOTTOM_TABS: StudioTab[] = ["assistant", "agents", "scene4d", "photo", "history"];
 
 export default function App() {
   const { isDevMode } = useDailyUsage();
   const { config: liveDevConfig } = useLiveDevConfig();
-  const { theme, cycleTheme } = useStudioTheme();
+  const { theme, cycleTheme, colorMode, toggleColorMode } = useStudioTheme();
+  const { soundEnabled, toggleSound } = useUiSound();
   const activeThemeMeta = STUDIO_THEMES.find((t) => t.id === theme) || STUDIO_THEMES[0];
   const [settings, setSettings] = useState<StudioSettings>(() => loadStudioSettings());
   const [activeTab, setActiveTab] = useState<StudioTab>("assistant");
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [commandOpen, setCommandOpen] = useState<boolean>(false);
+  const [assistantSpeaking, setAssistantSpeaking] = useState<boolean>(false);
   const [extrasModal, setExtrasModal] = useState<ExtrasModalMode>(null);
   const [dismissedBanner, setDismissedBanner] = useState<string>("");
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const [metadataResult, setMetadataResult] = useState<MetadataResult | null>(null);
   const [metadataSeedTopic, setMetadataSeedTopic] = useState<string>("");
@@ -430,13 +455,14 @@ export default function App() {
     dismissedBanner !== liveDevConfig.whatsNewBanner.trim();
 
   return (
-    <div className="min-h-screen text-[#F4F5F7] flex">
+    <div className="min-h-screen text-[var(--fv-text)] flex relative">
+      <ParticleBackground />
       {/* डेस्कटॉप साइडबार */}
-      <aside className="hidden lg:flex lg:w-[252px] shrink-0 flex-col justify-between border-r border-white/[0.08] bg-[#080C18]/90 backdrop-blur-xl sticky top-0 h-screen">
+      <aside className="hidden lg:flex lg:w-[252px] shrink-0 flex-col justify-between border-r border-[var(--fv-border)] bg-[var(--fv-surface)]/92 sticky top-0 h-screen">
         <div className="p-5 space-y-6 overflow-y-auto no-scrollbar">
           <div className="flex items-center gap-3 px-1">
-            <FutureVerseAvatar size={36} />
-            <span className="font-display text-base font-semibold tracking-tight text-white whitespace-nowrap">
+            <FutureVerseAvatar size={36} isSpeaking={assistantSpeaking} />
+            <span className="font-display text-base font-semibold tracking-tight text-[var(--fv-text)] whitespace-nowrap">
               Future Verse AI
             </span>
           </div>
@@ -450,38 +476,65 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`w-full px-3 py-2.5 rounded-xl text-sm font-medium flex items-center gap-3 transition-all whitespace-nowrap cursor-pointer ${
+                  onClick={() => {
+                    playUiClick();
+                    setActiveTab(item.id);
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl text-sm font-medium flex items-center gap-3 transition-all whitespace-nowrap cursor-pointer fv-tactile ${
                     active
-                      ? "bg-gradient-to-r from-cyan-500/20 to-violet-600/15 border border-cyan-400/25 text-white"
-                      : "text-[#94A3B8] hover:text-white hover:bg-white/[0.04] border border-transparent"
+                      ? "bg-gradient-to-r from-cyan-500/20 to-violet-600/15 border border-cyan-400/35 text-[var(--fv-text)]"
+                      : "text-[var(--fv-text-muted)] hover:text-[var(--fv-text)] hover:bg-[var(--fv-surface-2)] border border-transparent"
                   }`}
                 >
                   <Icon
-                    className={`w-4 h-4 shrink-0 ${active ? "text-cyan-300" : "text-[#64748B]"}`}
+                    className={`w-4 h-4 shrink-0 ${active ? "text-cyan-500 dark:text-cyan-300" : "text-[var(--fv-text-muted)]"}`}
                   />
                   <span className="truncate flex-1 text-left">{item.label}</span>
-                  {locked && <Lock className="w-3 h-3 text-amber-300/80 shrink-0" />}
+                  {locked && <Lock className="w-3 h-3 text-amber-400/80 shrink-0" />}
                 </button>
               );
             })}
           </nav>
         </div>
 
-        <div className="p-5 border-t border-white/[0.07] space-y-2">
+        <div className="p-5 border-t border-[var(--fv-border)] space-y-2">
           <div className="px-2 pb-1">
-            <p className="text-xs font-medium text-white truncate">{settings.channelName}</p>
-            <p className="text-[11px] text-[#64748B] truncate">
+            <p className="text-xs font-medium text-[var(--fv-text)] truncate">{settings.channelName}</p>
+            <p className="text-[11px] text-[var(--fv-text-muted)] truncate">
               {langLabel} · Creator Studio
             </p>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                playUiClick();
+                toggleColorMode();
+              }}
+              className="px-2.5 py-2 rounded-xl bg-[var(--fv-surface-2)] hover:brightness-105 border border-[var(--fv-border)] text-[11px] font-medium text-[var(--fv-text)] flex items-center justify-center gap-1.5 cursor-pointer fv-tactile"
+            >
+              {colorMode === "dark" ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />}
+              <span>{colorMode === "dark" ? "Light" : "Dark"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleSound}
+              className="px-2.5 py-2 rounded-xl bg-[var(--fv-surface-2)] hover:brightness-105 border border-[var(--fv-border)] text-[11px] font-medium text-[var(--fv-text)] flex items-center justify-center gap-1.5 cursor-pointer fv-tactile"
+            >
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-400" /> : <VolumeX className="w-3.5 h-3.5 text-[var(--fv-text-muted)]" />}
+              <span>{soundEnabled ? "Sound" : "Muted"}</span>
+            </button>
           </div>
           <PWAInstallButton />
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="w-full px-3 py-2 rounded-xl text-xs font-medium text-[#CBD5E1] hover:text-white hover:bg-white/[0.05] flex items-center gap-2.5 transition-colors cursor-pointer"
+            onClick={() => {
+              playUiClick();
+              setSettingsOpen(true);
+            }}
+            className="w-full px-3 py-2 rounded-xl text-xs font-medium text-[var(--fv-text-muted)] hover:text-[var(--fv-text)] hover:bg-[var(--fv-surface-2)] flex items-center gap-2.5 transition-colors cursor-pointer fv-tactile"
           >
-            <SettingsIcon className="w-4 h-4 text-cyan-400/80" />
+            <SettingsIcon className="w-4 h-4 text-cyan-500 dark:text-cyan-400/80" />
             <span>स्टूडियो सेटिंग्स</span>
           </button>
         </div>
@@ -494,12 +547,12 @@ export default function App() {
             className="fixed inset-0 bg-black/75 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative z-10 w-68 max-w-[82vw] bg-[#080C18] border-r border-white/[0.08] p-5 flex flex-col justify-between h-full">
+          <div className="relative z-10 w-68 max-w-[82vw] fv-liquid-glass border-r border-[var(--fv-border)] p-5 flex flex-col justify-between h-full text-[var(--fv-text)]">
             <div className="space-y-6 overflow-y-auto no-scrollbar">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <FutureVerseAvatar size={30} />
-                  <span className="font-display text-base font-semibold text-white whitespace-nowrap">
+                  <FutureVerseAvatar size={30} isSpeaking={assistantSpeaking} />
+                  <span className="font-display text-base font-semibold text-[var(--fv-text)] whitespace-nowrap">
                     Future Verse AI
                   </span>
                 </div>
@@ -507,7 +560,7 @@ export default function App() {
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
                   aria-label="मेन्यू बंद करें"
-                  className="p-1.5 rounded-lg text-[#94A3B8] hover:text-white"
+                  className="p-1.5 rounded-lg text-[var(--fv-text-muted)] hover:text-[var(--fv-text)]"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -522,33 +575,56 @@ export default function App() {
                       key={item.id}
                       type="button"
                       onClick={() => {
+                        playUiClick();
                         setActiveTab(item.id);
                         setMobileMenuOpen(false);
                       }}
-                      className={`w-full px-3 py-2.5 rounded-xl text-sm font-medium flex items-center gap-3 ${
+                      className={`w-full px-3 py-2.5 rounded-xl text-sm font-medium flex items-center gap-3 fv-tactile ${
                         active
-                          ? "bg-gradient-to-r from-cyan-500/20 to-violet-600/15 border border-cyan-400/25 text-white"
-                          : "text-[#94A3B8]"
+                          ? "bg-gradient-to-r from-cyan-500/20 to-violet-600/15 border border-cyan-400/35 text-[var(--fv-text)]"
+                          : "text-[var(--fv-text-muted)] hover:text-[var(--fv-text)]"
                       }`}
                     >
-                      <Icon className={`w-4 h-4 ${active ? "text-cyan-300" : "text-[#64748B]"}`} />
+                      <Icon className={`w-4 h-4 ${active ? "text-cyan-500 dark:text-cyan-300" : "text-[var(--fv-text-muted)]"}`} />
                       <span className="flex-1 text-left">{item.label}</span>
-                      {locked && <Lock className="w-3 h-3 text-amber-300/80 shrink-0" />}
+                      {locked && <Lock className="w-3 h-3 text-amber-400/80 shrink-0" />}
                     </button>
                   );
                 })}
               </nav>
             </div>
 
-            <div className="pt-4 border-t border-white/[0.08] space-y-2">
+            <div className="pt-4 border-t border-[var(--fv-border)] space-y-2">
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playUiClick();
+                    toggleColorMode();
+                  }}
+                  className="px-2.5 py-2 rounded-xl bg-[var(--fv-surface-2)] border border-[var(--fv-border)] text-[11px] font-medium text-[var(--fv-text)] flex items-center justify-center gap-1.5 cursor-pointer fv-tactile"
+                >
+                  {colorMode === "dark" ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />}
+                  <span>{colorMode === "dark" ? "Light" : "Dark"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleSound}
+                  className="px-2.5 py-2 rounded-xl bg-[var(--fv-surface-2)] border border-[var(--fv-border)] text-[11px] font-medium text-[var(--fv-text)] flex items-center justify-center gap-1.5 cursor-pointer fv-tactile"
+                >
+                  {soundEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-400" /> : <VolumeX className="w-3.5 h-3.5 text-[var(--fv-text-muted)]" />}
+                  <span>{soundEnabled ? "Sound" : "Muted"}</span>
+                </button>
+              </div>
               <PWAInstallButton />
               <button
                 type="button"
                 onClick={() => {
+                  playUiClick();
                   setMobileMenuOpen(false);
                   setSettingsOpen(true);
                 }}
-                className="w-full px-3 py-2 rounded-xl text-xs font-medium text-[#CBD5E1] flex items-center gap-2.5"
+                className="w-full px-3 py-2 rounded-xl text-xs font-medium text-[var(--fv-text-muted)] hover:text-[var(--fv-text)] flex items-center gap-2.5"
               >
                 <SettingsIcon className="w-4 h-4 text-cyan-400" />
                 <span>स्टूडियो सेटिंग्स</span>
@@ -560,105 +636,114 @@ export default function App() {
 
       {/* मुख्य स्टूडियो क्षेत्र */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 h-14 px-4 sm:px-8 border-b border-white/[0.08] bg-[#040711]/88 backdrop-blur-xl flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-14 px-3.5 sm:px-8 fv-progressive-header flex items-center justify-between gap-2 sm:gap-4">
           <div className="absolute top-0 inset-x-0 h-[2px] fv-rgb-strip pointer-events-none" />
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
+              onClick={() => {
+                playUiClick();
+                setMobileMenuOpen(true);
+              }}
               aria-label="नेविगेशन मेन्यू खोलें"
-              className="lg:hidden p-2 -ml-2 rounded-lg text-[#CBD5E1] hover:text-white"
+              className="lg:hidden p-2 -ml-1.5 rounded-lg text-[var(--fv-text-muted)] hover:text-[var(--fv-text)] fv-tactile"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2.5 text-sm min-w-0">
-              <FutureVerseAvatar size={28} className="lg:hidden" />
-              <span className="hidden sm:inline text-[#64748B] whitespace-nowrap">Future Verse AI</span>
-              <span className="hidden sm:inline text-[#475569]">/</span>
-              <h1 className="font-display font-semibold text-white truncate">
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <FutureVerseAvatar size={28} isSpeaking={assistantSpeaking} className="lg:hidden" />
+              <span className="hidden sm:inline text-[var(--fv-text-muted)] whitespace-nowrap">Future Verse AI</span>
+              <span className="hidden sm:inline text-[var(--fv-text-muted)]/60">/</span>
+              <h1 className="font-display font-semibold text-[var(--fv-text)] truncate">
                 {currentNav.label}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={cycleTheme}
+              onClick={() => {
+                playUiClick();
+                setCommandOpen(true);
+              }}
+              title="Quick Command Palette (Ctrl+K)"
+              aria-label="Quick Command Palette"
+              className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-[var(--fv-surface-2)] hover:brightness-105 border border-[var(--fv-border)] text-xs text-[var(--fv-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 fv-tactile"
+            >
+              <Search className="w-3.5 h-3.5 text-cyan-500 dark:text-cyan-300" />
+              <span className="hidden md:inline text-[11px] text-[var(--fv-text-muted)] font-mono">Ctrl+K</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playUiClick();
+                toggleColorMode();
+              }}
+              title={`Switch to ${colorMode === "dark" ? "Light" : "Dark"} mode`}
+              aria-label="Toggle Dark or Light Mode"
+              className="p-1.5 rounded-xl bg-[var(--fv-surface-2)] hover:brightness-105 border border-[var(--fv-border)] text-[var(--fv-text)] transition-colors shrink-0 cursor-pointer fv-tactile"
+            >
+              {colorMode === "dark" ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-indigo-500" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playUiClick();
+                cycleTheme();
+              }}
               title={`Theme: ${activeThemeMeta.label} (tap to switch)`}
               aria-label={`Switch theme (${activeThemeMeta.label})`}
-              className="px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-xs text-[#E2E8F0] transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5"
+              className="hidden sm:flex px-2 py-1.5 rounded-xl bg-[var(--fv-surface-2)] hover:brightness-105 border border-[var(--fv-border)] text-xs text-[var(--fv-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer items-center gap-1.5 fv-tactile"
             >
               <span
                 className="w-3 h-3 rounded-full shrink-0"
                 style={{ background: activeThemeMeta.swatch }}
               />
-              <Palette className="w-3.5 h-3.5 text-cyan-300 hidden sm:inline" />
-              <span className="hidden md:inline text-[11px]">{activeThemeMeta.label}</span>
+              <Palette className="w-3.5 h-3.5 text-cyan-500 dark:text-cyan-300 hidden md:inline" />
             </button>
             <button
               type="button"
-              onClick={() => setExtrasModal("whatsnew")}
+              onClick={() => {
+                playUiClick();
+                setExtrasModal("whatsnew");
+              }}
               title="What's New in Future Verse AI v3.0"
               aria-label="What's New v3.0"
-              className="hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/35 text-[11px] font-medium text-fuchsia-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer items-center gap-1"
+              className="hidden md:inline-flex px-2.5 py-1.5 rounded-xl bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/35 text-[11px] font-medium text-fuchsia-700 dark:text-fuchsia-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer items-center gap-1 fv-tactile"
             >
-              <Sparkles className="w-3.5 h-3.5 text-fuchsia-300" />
-              <span className="hidden md:inline">What's New v3.0</span>
-              <span className="md:hidden">v3.0</span>
+              <Sparkles className="w-3.5 h-3.5 text-fuchsia-500 dark:text-fuchsia-300" />
+              <span>v3.0</span>
             </button>
             <button
               type="button"
-              onClick={() => setExtrasModal("profile")}
+              onClick={() => {
+                playUiClick();
+                setExtrasModal("profile");
+              }}
               title="Creator Profile & Badges"
               aria-label="Profile & Badges"
-              className="px-2 py-1.5 rounded-xl bg-amber-500/12 hover:bg-amber-500/22 border border-amber-400/30 text-[11px] font-medium text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1"
+              className="px-2 py-1.5 rounded-xl bg-amber-500/12 hover:bg-amber-500/22 border border-amber-400/30 text-[11px] font-medium text-amber-700 dark:text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 fv-tactile"
             >
-              <Trophy className="w-3.5 h-3.5 text-amber-300" />
-              <span className="hidden lg:inline">Badges</span>
+              <Trophy className="w-3.5 h-3.5 text-amber-500 dark:text-amber-300" />
+              <span className="hidden xl:inline">Badges</span>
             </button>
             {isDevMode && (
-              <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 whitespace-nowrap">
+              <span className="hidden xl:inline-flex px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-200 whitespace-nowrap">
                 Unlimited (Dev Mode)
               </span>
             )}
-            <PWAInstallButton compact className="lg:hidden px-2 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-400/35 text-[11px] font-medium text-cyan-200 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0" />
-            {isDevMode && (
-              <button
-                type="button"
-                onClick={() => setActiveTab("code")}
-                aria-label="Code Studio"
-                title="Code Studio (Unlocked)"
-                className={`lg:hidden px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
-                  activeTab === "code"
-                    ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
-                    : "bg-white/[0.05] border-white/[0.1] text-[#CBD5E1]"
-                }`}
-              >
-                <Code2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Code</span>
-              </button>
-            )}
-            {liveDevConfig.features.creatorTools && (
-              <button
-                type="button"
-                onClick={() => setActiveTab("creator")}
-                aria-label="Creator Tools"
-                title="Creator Tools Hub"
-                className={`lg:hidden px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
-                  activeTab === "creator" || activeTab === "seo"
-                    ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
-                    : "bg-white/[0.05] border-white/[0.1] text-[#CBD5E1]"
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Creator</span>
-              </button>
-            )}
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="px-3.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => {
+                playUiClick();
+                setSettingsOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-[var(--fv-surface-2)] hover:brightness-105 border border-[var(--fv-border)] text-xs font-medium text-[var(--fv-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer fv-tactile"
             >
               सेटिंग्स
             </button>
@@ -696,6 +781,17 @@ export default function App() {
               onExecuteAction={handleAssistantAction}
               onSaveHistory={handleAddHistory}
               onOpenExtras={setExtrasModal}
+              onSpeakingChange={setAssistantSpeaking}
+            />
+          )}
+
+          {activeTab === "agents" && (
+            <AgentsHubView
+              language={settings.language}
+              channelName={settings.channelName}
+              niche={settings.channelNiche}
+              memoryVault={memoryVault}
+              onSaveHistory={handleAddHistory}
             />
           )}
 
@@ -821,18 +917,19 @@ export default function App() {
         </main>
 
         {activeTab !== "assistant" && (
-          <footer className="hidden lg:block py-3 px-6 text-center">
-            <p className="text-[11px] text-[#64748B] select-none">
+          <footer className="hidden lg:block pb-4 px-6 text-center space-y-2">
+            <SectionCurveDivider />
+            <p className="text-[11px] text-[var(--fv-text-muted)] select-none">
               Future Verse AI hai, isse galtiyan ho sakti hain. Zaroori jaankari khud check karein. · Built by Developer Ayan
             </p>
           </footer>
         )}
       </div>
 
-      {/* #12 Clean 5-Item Mobile Bottom Navigation Bar */}
+      {/* Clean 5-Item Mobile Bottom Navigation Bar (Liquid Glass) */}
       <nav
         aria-label="मोबाइल स्टूडियो टैब"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[60px] bg-[#060913]/92 backdrop-blur-xl border-t border-white/[0.08] grid grid-cols-5"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[60px] fv-liquid-glass border-t border-[var(--fv-border)] grid grid-cols-5"
       >
         {mobileBottomItems.map((item) => {
           const Icon = item.icon;
@@ -841,12 +938,15 @@ export default function App() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium px-1 transition-colors ${
-                active ? "text-cyan-300" : "text-[#64748B]"
+              onClick={() => {
+                playUiClick();
+                setActiveTab(item.id);
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium px-1 transition-colors fv-tactile ${
+                active ? "text-cyan-500 dark:text-cyan-300" : "text-[var(--fv-text-muted)]"
               }`}
             >
-              <Icon className={`w-4 h-4 ${active ? "text-cyan-300" : ""}`} />
+              <Icon className={`w-4 h-4 ${active ? "text-cyan-500 dark:text-cyan-300" : ""}`} />
               <span className="truncate max-w-full">{item.shortLabel}</span>
             </button>
           );
@@ -871,6 +971,20 @@ export default function App() {
         mode={extrasModal}
         language={settings.language}
         onClose={() => setExtrasModal(null)}
+      />
+
+      <CommandPaletteModal
+        isOpen={commandOpen}
+        isDevMode={isDevMode}
+        colorMode={colorMode}
+        soundEnabled={soundEnabled}
+        onClose={() => setCommandOpen(false)}
+        onSelectTab={(tab) => setActiveTab(tab)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenExtras={(mode) => setExtrasModal(mode)}
+        onToggleColorMode={toggleColorMode}
+        onCycleTheme={cycleTheme}
+        onToggleSound={toggleSound}
       />
 
       <OfflineIndicator />

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Bricolage Grotesque", "Noto Sans Devanagari", system-ui, sans-serif;
@@ -9,18 +10,25 @@
 @layer base {
   :root,
   html[data-fv-theme="rgb-neon-dark"] {
-    --fv-bg: #03050a;
+    /* High-contrast refined dark grey canvas (never harsh pure black) */
+    --fv-bg: #0f1219;
+    --fv-surface: #171b26;
+    --fv-surface-2: #1e2433;
+    --fv-text: #f4f6fb;
+    --fv-text-muted: #9aa4b8;
+    --fv-border: rgba(226, 232, 240, 0.1);
+    --fv-glass-bg: rgba(20, 24, 34, 0.78);
     --fv-accent-1: #22d3ee;
     --fv-accent-2: #a855f7;
     --fv-accent-3: #ec4899;
     --fv-accent-4: #10b981;
-    --fv-glow-a: rgba(34, 211, 238, 0.22);
-    --fv-glow-b: rgba(168, 85, 247, 0.2);
+    --fv-glow-a: rgba(34, 211, 238, 0.18);
+    --fv-glow-b: rgba(168, 85, 247, 0.16);
     --fv-edge-opacity: 0.9;
   }
 
   html[data-fv-theme="classic-dark-glass"] {
-    --fv-bg: #06080d;
+    --fv-bg: #12151c;
     --fv-accent-1: #64748b;
     --fv-accent-2: #334155;
     --fv-accent-3: #475569;
@@ -31,25 +39,39 @@
   }
 
   html[data-fv-theme="ocean-blue"] {
-    --fv-bg: #020814;
+    --fv-bg: #0c1424;
     --fv-accent-1: #0284c7;
     --fv-accent-2: #06b6d4;
     --fv-accent-3: #38bdf8;
     --fv-accent-4: #0ea5e9;
-    --fv-glow-a: rgba(2, 132, 199, 0.26);
-    --fv-glow-b: rgba(6, 182, 212, 0.2);
+    --fv-glow-a: rgba(2, 132, 199, 0.22);
+    --fv-glow-b: rgba(6, 182, 212, 0.18);
     --fv-edge-opacity: 0.88;
   }
 
   html[data-fv-theme="sunset-glow"] {
-    --fv-bg: #0b040c;
+    --fv-bg: #16101c;
     --fv-accent-1: #f97316;
     --fv-accent-2: #ec4899;
     --fv-accent-3: #a855f7;
     --fv-accent-4: #fb7185;
-    --fv-glow-a: rgba(249, 115, 22, 0.22);
-    --fv-glow-b: rgba(236, 72, 153, 0.22);
+    --fv-glow-a: rgba(249, 115, 22, 0.2);
+    --fv-glow-b: rgba(236, 72, 153, 0.2);
     --fv-edge-opacity: 0.9;
+  }
+
+  html[data-fv-mode="light"] {
+    color-scheme: light;
+    --fv-bg: #f3f5fa;
+    --fv-surface: #ffffff;
+    --fv-surface-2: #e9edf5;
+    --fv-text: #0f172a;
+    --fv-text-muted: #475569;
+    --fv-border: rgba(15, 23, 42, 0.12);
+    --fv-glass-bg: rgba(255, 255, 255, 0.86);
+    --fv-glow-a: rgba(14, 165, 233, 0.1);
+    --fv-glow-b: rgba(168, 85, 247, 0.08);
+    --fv-edge-opacity: 0.55;
   }
 
   /* Live Dev Panel Accent Color Overrides (default keeps RGB Neon Dark intact) */
@@ -117,20 +139,39 @@
       radial-gradient(circle at 88% 12%, var(--fv-glow-b), transparent 38%),
       radial-gradient(circle at 50% 96%, rgba(16, 185, 129, 0.06), transparent 45%);
     background-attachment: fixed;
-    color: #f4f5f7;
+    color: var(--fv-text);
     letter-spacing: 0.01em;
-    transition: background-color 0.35s ease;
+    transition: background-color 0.28s ease, color 0.22s ease;
   }
 
   .fv-glass {
     position: relative;
-    background-color: rgba(10, 14, 26, 0.82);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid rgba(148, 163, 184, 0.12);
+    background-color: var(--fv-glass-bg);
+    border: 1px solid var(--fv-border);
+    box-shadow: 0 12px 32px -18px rgba(0, 0, 0, 0.55);
+  }
+
+  /* Glassmorphism 2.0 (Liquid Glass) — strictly for floating toolbars, modals & compact controls */
+  .fv-liquid-glass {
+    background-color: var(--fv-glass-bg);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    border: 1px solid var(--fv-border);
     box-shadow:
-      0 12px 32px -18px rgba(0, 0, 0, 0.85),
-      0 0 0 1px rgba(255, 255, 255, 0.02) inset;
+      0 14px 36px -14px rgba(0, 0, 0, 0.55),
+      0 1px 0 rgba(255, 255, 255, 0.08) inset;
+  }
+
+  /* Progressive Blur sticky header (smooth & cheap on mobile Chrome) */
+  .fv-progressive-header {
+    background: linear-gradient(
+      to bottom,
+      var(--fv-glass-bg) 0%,
+      color-mix(in srgb, var(--fv-glass-bg) 82%, transparent) 100%
+    );
+    backdrop-filter: blur(16px) saturate(135%);
+    -webkit-backdrop-filter: blur(16px) saturate(135%);
+    border-bottom: 1px solid var(--fv-border);
   }
 
   .fv-glass::before {
@@ -402,4 +443,67 @@ html[data-fv-density="compact"] .fv-chat-bubble {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* 2026 Elite Micro-Interactions (compositor-only, 140ms settle) */
+.fv-tactile {
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 140ms ease,
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.fv-tactile:active {
+  transform: scale(0.965);
+}
+
+/* Ultra-light Bento Card elevation */
+.fv-bento-card {
+  background-color: var(--fv-surface);
+  border: 1px solid var(--fv-border);
+  border-radius: 1.25rem;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease;
+}
+
+.fv-bento-card:hover {
+  border-color: color-mix(in srgb, var(--fv-accent-1) 42%, var(--fv-border));
+}
+
+/* Lightweight scroll-reveal (compositor-only transform/opacity) */
+@keyframes fv-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.fv-reveal {
+  animation: fv-fade-up 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Ultra-light GPU-composited floating background particles */
+@keyframes fv-particle-drift {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.12;
+  }
+  50% {
+    transform: translate3d(10px, -24px, 0);
+    opacity: 0.42;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.12;
+  }
+}
+
+.fv-particle-dot {
+  position: absolute;
+  border-radius: 9999px;
+  will-change: transform, opacity;
+  animation: fv-particle-drift var(--fv-p-dur, 14s) ease-in-out infinite;
 }

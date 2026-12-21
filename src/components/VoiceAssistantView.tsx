@@ -28,6 +28,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Undo2,
   UserCheck,
   Volume2,
   VolumeX,
@@ -85,6 +86,7 @@ import { extractLocalUserHints } from "../utils/memoryVault";
 import { formatReplyPunctuation } from "../utils/replyFormatter";
 import { generateAndDownloadShareCard } from "../utils/shareCard";
 import { useSpeechToText } from "../utils/speechToText";
+import { playUiClick, playUiSuccess } from "../utils/uiSound";
 import { useDailyUsage } from "../utils/usageLimits";
 import { detectPhotoIntent, detectVideoIntent } from "../utils/videoIntent";
 import { CodeBlockWithPlayground } from "./CodeBlockWithPlayground";
@@ -104,6 +106,7 @@ interface VoiceAssistantViewProps {
   onSendVideoPackageTo4D: (pkg: VideoPackage) => void;
   onExecuteAction: (action: AssistantAction) => void;
   onSaveHistory?: (entry: Omit<HistoryItem, "id" | "createdAt">) => void;
+  onSpeakingChange?: (speaking: boolean) => void;
 }
 
 interface SpeechRecognitionEventLike {
@@ -228,6 +231,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
   onSendVideoPackageTo4D,
   onExecuteAction,
   onSaveHistory,
+  onSpeakingChange,
 }) => {
   const { isDevMode } = useDailyUsage();
   const { config: liveConfig } = useLiveDevConfig();
@@ -294,6 +298,12 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
   const [isThinking, setIsThinking] = useState(false);
   const [thinkingMode, setThinkingMode] = useState<"chat" | "video">("chat");
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const promptInputRef = useRef<HTMLInputElement>(null);
+  const lastFailedPromptRef = useRef<string>("");
+
+  useEffect(() => {
+    onSpeakingChange?.(isSpeaking);
+  }, [isSpeaking, onSpeakingChange]);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [speechLevel, setSpeechLevel] = useState(0.75);
   const [mood, setMood] = useState<CompanionMood>("neutral");
@@ -954,11 +964,42 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Future Verse AI से जुड़ने में त्रुटि हुई।";
+      lastFailedPromptRef.current = findLatestUserText();
       setErrorMsg(msg);
       setMood("neutral");
     } finally {
       setIsThinking(false);
     }
+  };
+
+  const findLatestUserText = (): string => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]?.role === "user" && messages[i].text.trim()) {
+        return messages[i].text.trim();
+      }
+    }
+    return inputText.trim();
+  };
+
+  const handleUndoTurn = (msgIndex: number) => {
+    if (isThinking) return;
+    playUiClick();
+    const removeFrom = msgIndex > 0 && messages[msgIndex - 1]?.role === "user" ? msgIndex - 1 : msgIndex;
+    const trimmed = messages.slice(0, removeFrom);
+    setSessions((prev) => {
+      const next = prev.map((s) =>
+        s.id === activeSessionId
+          ? { ...s, messages: trimmed, updatedAt: new Date().toISOString() }
+          : s
+      );
+      saveChatSessions(next);
+      return next;
+    });
+    onUpdateMemoryVault((prev) => ({
+      ...prev,
+      chatHistory: trimmed,
+      updatedAt: new Date().toISOString(),
+    }));
   };
 
   sendMessageRef.current = sendMessage;
@@ -979,6 +1020,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     if (isThinking) return;
     const prompt = findPrecedingUserPrompt(msgIndex);
     if (!prompt) return;
+    playUiClick();
     if (mode === "regenerate") {
       void sendMessage(prompt, { skipUserBubble: true, replyLength: "normal" });
     } else if (mode === "short") {
@@ -1891,10 +1933,20 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                             type="button"
                             disabled={isThinking}
                             onClick={() => handleQuickReplyAction(msgIdx, "detailed")}
-                            className="px-2 py-0.5 rounded-md bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[10px] font-medium text-[#CBD5E1] hover:text-cyan-200 flex items-center gap-1 cursor-pointer disabled:opacity-40 transition-colors"
+                            className="px-2 py-0.5 rounded-md bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[10px] font-medium text-[#CBD5E1] hover:text-cyan-200 flex items-center gap-1 cursor-pointer disabled:opacity-40 transition-colors fv-tactile"
                           >
                             <Maximize2 className="w-2.5 h-2.5" />
                             <span>Detailed</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isThinking}
+                            onClick={() => handleUndoTurn(msgIdx)}
+                            title="Undo this turn"
+                            className="px-2 py-0.5 rounded-md bg-white/[0.04] hover:bg-rose-500/15 border border-white/[0.08] text-[10px] font-medium text-[#CBD5E1] hover:text-rose-200 flex items-center gap-1 cursor-pointer disabled:opacity-40 transition-colors fv-tactile"
+                          >
+                            <Undo2 className="w-2.5 h-2.5" />
+                            <span>Undo</span>
                           </button>
                         </>
                       )}
@@ -1937,10 +1989,38 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
 
           {errorMsg && (
             <div
-              className="rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 px-4 py-3 text-xs text-[#FCA5A5]"
+              className="rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/35 px-4 py-3 text-xs text-[#FCA5A5] flex flex-wrap items-center justify-between gap-2.5"
               role="alert"
             >
-              {errorMsg}
+              <span className="flex-1 min-w-[180px]">{errorMsg}</span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={isThinking}
+                  onClick={() => {
+                    playUiClick();
+                    const retryText = lastFailedPromptRef.current || inputText.trim();
+                    if (retryText) {
+                      setErrorMsg("");
+                      void sendMessage(retryText, { skipUserBubble: true });
+                    } else {
+                      setErrorMsg("");
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-100 font-semibold flex items-center gap-1 cursor-pointer fv-tactile"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setErrorMsg("")}
+                  aria-label="Dismiss error"
+                  className="p-1 text-rose-200/70 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           )}
           <div ref={chatEndRef} />
@@ -2118,9 +2198,36 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
             className="hidden"
           />
 
+          {/* AI-Native Prompt Bar Action Chips */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {[
+              { label: "Script", prefix: "YouTube voiceover script likho topic: " },
+              { label: "3D Scene", prefix: "Google Flow / Veo 3.1 3D scene prompts banao: " },
+              { label: "Code", prefix: "Single-file HTML/CSS/JS code banao: " },
+              { label: "Recap", prefix: "Suspenseful movie recap script likho: " },
+              { label: "Idea", prefix: "5 viral YouTube video ideas do niche: " },
+            ].map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={() => {
+                  playUiClick();
+                  setInputText((curr) =>
+                    curr.trim().startsWith(chip.prefix) ? curr : `${chip.prefix}${curr.trim()}`
+                  );
+                  promptInputRef.current?.focus();
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-cyan-500/18 border border-white/[0.09] hover:border-cyan-400/45 text-[11px] font-medium text-[#CBD5E1] hover:text-cyan-100 whitespace-nowrap shrink-0 cursor-pointer fv-tactile"
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              playUiSuccess();
               void sendMessage(inputText);
             }}
             className="flex items-center gap-2"
@@ -2131,12 +2238,13 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
               disabled={isThinking}
               title="Add Photo / Screenshot / PDF (Max 5MB)"
               aria-label="Add photo or PDF"
-              className="p-2.5 rounded-xl bg-[#060A14] border border-white/[0.1] hover:border-cyan-400/60 text-[#CBD5E1] hover:text-cyan-200 transition-colors cursor-pointer shrink-0 disabled:opacity-45"
+              className="p-2.5 rounded-xl bg-[#060A14] border border-white/[0.1] hover:border-cyan-400/60 text-[#CBD5E1] hover:text-cyan-200 transition-colors cursor-pointer shrink-0 disabled:opacity-45 fv-tactile"
             >
               <Plus className="w-4 h-4" />
             </button>
 
             <input
+              ref={promptInputRef}
               type="text"
               value={inputText}
               onChange={(e) => {

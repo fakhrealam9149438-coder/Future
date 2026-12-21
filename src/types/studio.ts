@@ -1,4 +1,4 @@
-export type StudioTab = "assistant" | "code" | "photo" | "seo" | "creator" | "metadata" | "video" | "scene4d" | "thumbnail" | "history" | "planner" | "memory";
+export type StudioTab = "assistant" | "agents" | "code" | "photo" | "seo" | "creator" | "metadata" | "video" | "scene4d" | "thumbnail" | "history" | "planner" | "memory";
 
 export type CodeLanguageId =
   | "auto"

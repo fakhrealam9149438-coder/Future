@@ -6,6 +6,7 @@ export type StudioThemeId =
   | "ocean-blue"
   | "sunset-glow";
 
+export type StudioColorMode = "dark" | "light";
 export type StudioFontSize = "small" | "medium" | "large";
 export type StudioDensity = "compact" | "comfortable";
 
@@ -50,6 +51,7 @@ export const STUDIO_DENSITIES: Array<{ id: StudioDensity; label: string }> = [
 ];
 
 const THEME_STORAGE_KEY = "future_verse_theme";
+const COLOR_MODE_KEY = "future_verse_color_mode";
 const FONT_STORAGE_KEY = "future_verse_font_size";
 const DENSITY_STORAGE_KEY = "future_verse_density";
 const UI_PREF_EVENT = "fv-theme-changed";
@@ -63,12 +65,40 @@ function mapLegacyTheme(raw: string | null): StudioThemeId {
   ) {
     return raw;
   }
-  // Backward compatibility for earlier saved preferences
   if (raw === "rgb-flow") return "rgb-neon-dark";
   if (raw === "stealth-dark") return "classic-dark-glass";
   if (raw === "cyber-cyan") return "ocean-blue";
   if (raw === "neon-purple") return "sunset-glow";
   return "rgb-neon-dark";
+}
+
+export function loadStudioColorMode(): StudioColorMode {
+  try {
+    const raw = localStorage.getItem(COLOR_MODE_KEY);
+    if (raw === "light" || raw === "dark") return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return "dark";
+}
+
+export function applyStudioColorMode(mode: StudioColorMode): void {
+  try {
+    localStorage.setItem(COLOR_MODE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof document !== "undefined") {
+    document.documentElement.setAttribute("data-fv-mode", mode);
+    if (mode === "dark") {
+      document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+    }
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(UI_PREF_EVENT));
+  }
 }
 
 export function loadStudioTheme(): StudioThemeId {
@@ -143,12 +173,22 @@ export function applyStudioDensity(density: StudioDensity): void {
 
 export function useStudioTheme() {
   const [theme, setThemeState] = useState<StudioThemeId>(() => loadStudioTheme());
+  const [colorMode, setColorModeState] = useState<StudioColorMode>(() => loadStudioColorMode());
   const [fontSize, setFontSizeState] = useState<StudioFontSize>(() => loadStudioFontSize());
   const [density, setDensityState] = useState<StudioDensity>(() => loadStudioDensity());
 
   useEffect(() => {
     document.documentElement.setAttribute("data-fv-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-fv-mode", colorMode);
+    if (colorMode === "dark") {
+      document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+    }
+  }, [colorMode]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-fv-font", fontSize);
@@ -161,6 +201,7 @@ export function useStudioTheme() {
   useEffect(() => {
     const sync = () => {
       setThemeState(loadStudioTheme());
+      setColorModeState(loadStudioColorMode());
       setFontSizeState(loadStudioFontSize());
       setDensityState(loadStudioDensity());
     };
@@ -175,6 +216,15 @@ export function useStudioTheme() {
   const setTheme = (next: StudioThemeId) => {
     applyStudioTheme(next);
     setThemeState(next);
+  };
+
+  const setColorMode = (next: StudioColorMode) => {
+    applyStudioColorMode(next);
+    setColorModeState(next);
+  };
+
+  const toggleColorMode = () => {
+    setColorMode(colorMode === "dark" ? "light" : "dark");
   };
 
   const setFontSize = (next: StudioFontSize) => {
@@ -197,6 +247,9 @@ export function useStudioTheme() {
     theme,
     setTheme,
     cycleTheme,
+    colorMode,
+    setColorMode,
+    toggleColorMode,
     fontSize,
     setFontSize,
     density,
