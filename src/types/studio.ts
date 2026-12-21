@@ -37,6 +37,23 @@ export type PhotoEngineId = "gemini" | "pollinations";
 
 export type ChatModelId = "gemini" | "openrouter/free";
 
+export type ChatPersonaId = "default" | "teacher" | "coder" | "creator" | "roast";
+
+export type ReplyLengthMode = "normal" | "short" | "detailed";
+
+export interface RememberMeProfile {
+  userName: string;
+  channelName: string;
+  preferredLanguage: StudioLanguage;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  updatedAt: string;
+}
+
 export interface ChatAttachment {
   name: string;
   mimeType: string;
@@ -267,8 +284,8 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   language: "Hindi",
   voiceGender: "male",
   voiceName: "",
-  speechRate: 0.98,
-  speechPitch: 0.82,
+  speechRate: 0.92,
+  speechPitch: 0.65,
   autoSpeak: true,
   channelName: "Future Verse AI",
   channelNiche: "टेक, एआई और यूट्यूब क्रिएटर टिप्स",

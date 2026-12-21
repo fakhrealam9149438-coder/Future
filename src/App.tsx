@@ -9,6 +9,8 @@ import {
   FileText,
   History,
   Image as ImageIcon,
+  Lock,
+  Megaphone,
   Menu,
   Palette,
   Settings as SettingsIcon,
@@ -78,7 +80,11 @@ import { PhotoGeneratorView } from "./components/PhotoGeneratorView";
 import { YouTubeSeoView } from "./components/YouTubeSeoView";
 import { HistoryView } from "./components/HistoryView";
 import { CodeStudioView } from "./components/CodeStudioView";
+import { DevPasscodeGate } from "./components/DevControlPanel";
 import { FutureVerseAvatar } from "./components/FutureVerseAvatar";
+import { OfflineIndicator } from "./components/OfflineIndicator";
+import { PWAInstallButton } from "./components/PWAInstallButton";
+import { useLiveDevConfig } from "./utils/devConfigStore";
 import { useDailyUsage } from "./utils/usageLimits";
 import { STUDIO_THEMES, useStudioTheme } from "./utils/themeStore";
 import { videoPackageTo4DScenes } from "./utils/videoIntent";
@@ -107,12 +113,14 @@ const MOBILE_BOTTOM_TABS: StudioTab[] = ["assistant", "scene4d", "photo", "thumb
 
 export default function App() {
   const { isDevMode } = useDailyUsage();
+  const { config: liveDevConfig } = useLiveDevConfig();
   const { theme, cycleTheme } = useStudioTheme();
   const activeThemeMeta = STUDIO_THEMES.find((t) => t.id === theme) || STUDIO_THEMES[0];
   const [settings, setSettings] = useState<StudioSettings>(() => loadStudioSettings());
   const [activeTab, setActiveTab] = useState<StudioTab>("assistant");
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [dismissedBanner, setDismissedBanner] = useState<string>("");
 
   const [metadataResult, setMetadataResult] = useState<MetadataResult | null>(null);
   const [metadataSeedTopic, setMetadataSeedTopic] = useState<string>("");
@@ -272,12 +280,17 @@ export default function App() {
   };
 
   const handleVoiceGenderChange = (voiceGender: VoiceGender) => {
+    try {
+      localStorage.setItem("fv_voice_gender", voiceGender);
+    } catch {
+      // ignore
+    }
     setSettings((prev) => ({
       ...prev,
       voiceGender,
       voiceName: "",
-      speechPitch: voiceGender === "male" ? 0.82 : 1.05,
-      speechRate: voiceGender === "male" ? 0.98 : 1.0,
+      speechPitch: voiceGender === "male" ? 0.65 : 1.05,
+      speechRate: voiceGender === "male" ? 0.92 : 1.0,
     }));
   };
 
@@ -382,16 +395,30 @@ export default function App() {
     });
   };
 
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (item.id === "code" && !isDevMode) return true; // Keep visible with Lock icon so developer can unlock
+    if (!liveDevConfig.features.videoTab && (item.id === "video" || item.id === "scene4d")) {
+      return false;
+    }
+    if (!liveDevConfig.features.creatorTools && (item.id === "seo" || item.id === "thumbnail" || item.id === "metadata")) {
+      return false;
+    }
+    return true;
+  });
+
   const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
-  const mobileBottomItems = MOBILE_BOTTOM_TABS.map(
-    (id) => NAV_ITEMS.find((item) => item.id === id)!
-  );
+  const mobileBottomItems = MOBILE_BOTTOM_TABS.filter((id) =>
+    visibleNavItems.some((item) => item.id === id)
+  ).map((id) => NAV_ITEMS.find((item) => item.id === id)!);
   const langLabel =
     settings.language === "Hindi"
       ? "हिंदी"
       : settings.language === "Hinglish"
       ? "हिंग्लिश"
       : "इंग्लिश";
+  const showWhatsNewBanner =
+    Boolean(liveDevConfig.whatsNewBanner.trim()) &&
+    dismissedBanner !== liveDevConfig.whatsNewBanner.trim();
 
   return (
     <div className="min-h-screen text-[#F4F5F7] flex">
@@ -406,9 +433,10 @@ export default function App() {
           </div>
 
           <nav className="space-y-1" aria-label="स्टूडियो टूल्स">
-            {NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
+              const locked = item.id === "code" && !isDevMode;
               return (
                 <button
                   key={item.id}
@@ -423,7 +451,8 @@ export default function App() {
                   <Icon
                     className={`w-4 h-4 shrink-0 ${active ? "text-cyan-300" : "text-[#64748B]"}`}
                   />
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate flex-1 text-left">{item.label}</span>
+                  {locked && <Lock className="w-3 h-3 text-amber-300/80 shrink-0" />}
                 </button>
               );
             })}
@@ -437,6 +466,7 @@ export default function App() {
               {langLabel} · Creator Studio
             </p>
           </div>
+          <PWAInstallButton />
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
@@ -474,9 +504,10 @@ export default function App() {
                 </button>
               </div>
               <nav className="space-y-1">
-                {NAV_ITEMS.map((item) => {
+                {visibleNavItems.map((item) => {
                   const Icon = item.icon;
                   const active = activeTab === item.id;
+                  const locked = item.id === "code" && !isDevMode;
                   return (
                     <button
                       key={item.id}
@@ -492,14 +523,16 @@ export default function App() {
                       }`}
                     >
                       <Icon className={`w-4 h-4 ${active ? "text-cyan-300" : "text-[#64748B]"}`} />
-                      <span>{item.label}</span>
+                      <span className="flex-1 text-left">{item.label}</span>
+                      {locked && <Lock className="w-3 h-3 text-amber-300/80 shrink-0" />}
                     </button>
                   );
                 })}
               </nav>
             </div>
 
-            <div className="pt-4 border-t border-white/[0.08]">
+            <div className="pt-4 border-t border-white/[0.08] space-y-2">
+              <PWAInstallButton />
               <button
                 type="button"
                 onClick={() => {
@@ -556,37 +589,42 @@ export default function App() {
             </button>
             {isDevMode && (
               <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 whitespace-nowrap">
-                DEV • Unlimited
+                Unlimited (Dev Mode)
               </span>
             )}
-            <button
-              type="button"
-              onClick={() => setActiveTab("code")}
-              aria-label="Code Studio"
-              title="Code Studio"
-              className={`lg:hidden px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
-                activeTab === "code"
-                  ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
-                  : "bg-white/[0.05] border-white/[0.1] text-[#CBD5E1]"
-              }`}
-            >
-              <Code2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Code</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("seo")}
-              aria-label="YouTube SEO"
-              title="YouTube SEO"
-              className={`lg:hidden px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
-                activeTab === "seo"
-                  ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
-                  : "bg-white/[0.05] border-white/[0.1] text-[#CBD5E1]"
-              }`}
-            >
-              <TrendingUp className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">SEO</span>
-            </button>
+            <PWAInstallButton compact className="lg:hidden px-2 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-400/35 text-[11px] font-medium text-cyan-200 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0" />
+            {isDevMode && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("code")}
+                aria-label="Code Studio"
+                title="Code Studio (Unlocked)"
+                className={`lg:hidden px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
+                  activeTab === "code"
+                    ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
+                    : "bg-white/[0.05] border-white/[0.1] text-[#CBD5E1]"
+                }`}
+              >
+                <Code2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Code</span>
+              </button>
+            )}
+            {liveDevConfig.features.creatorTools && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("seo")}
+                aria-label="YouTube SEO"
+                title="YouTube SEO"
+                className={`lg:hidden px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
+                  activeTab === "seo"
+                    ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
+                    : "bg-white/[0.05] border-white/[0.1] text-[#CBD5E1]"
+                }`}
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">SEO</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
@@ -598,6 +636,22 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-[1360px] w-full mx-auto space-y-5">
+          {showWhatsNewBanner && (
+            <div className="rounded-xl bg-gradient-to-r from-cyan-500/15 via-violet-500/15 to-fuchsia-500/15 border border-cyan-400/35 px-4 py-2.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-cyan-100 min-w-0">
+                <Megaphone className="w-4 h-4 text-cyan-300 shrink-0" />
+                <span className="truncate font-medium">{liveDevConfig.whatsNewBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDismissedBanner(liveDevConfig.whatsNewBanner.trim())}
+                aria-label="Dismiss banner"
+                className="p-1 text-[#CBD5E1] hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {activeTab === "assistant" && (
             <VoiceAssistantView
@@ -615,11 +669,18 @@ export default function App() {
           )}
 
           {activeTab === "code" && (
-            <CodeStudioView
-              memoryVault={memoryVault}
-              incomingProject={codeStudioSeed}
-              onSaveHistory={handleAddHistory}
-            />
+            isDevMode ? (
+              <CodeStudioView
+                memoryVault={memoryVault}
+                incomingProject={codeStudioSeed}
+                onSaveHistory={handleAddHistory}
+              />
+            ) : (
+              <DevPasscodeGate
+                title="Code Studio Locked"
+                subtitle="Code Editor aur Live Dev Services sirf Developer Passcode se unlock hote hain. Access ke liye passcode enter karein."
+              />
+            )
           )}
 
           {activeTab === "photo" && (
@@ -762,6 +823,8 @@ export default function App() {
         onSave={handleSaveSettings}
         onResetAll={handleResetAll}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

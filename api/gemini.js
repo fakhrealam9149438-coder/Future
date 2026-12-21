@@ -121,7 +121,18 @@ function buildQualityPrompt(rawPrompt, quality) {
 }
 
 function buildAssistantPayload(body) {
-  const { message, language, history, channelName, niche, memoryVault } = body;
+  const {
+    message,
+    language,
+    history,
+    channelName,
+    niche,
+    memoryVault,
+    persona,
+    replyLength,
+    customSystemInstruction,
+    rememberMe,
+  } = body;
   const cleanMessage = typeof message === "string" ? message.trim().slice(0, 1500) : "";
   if (!cleanMessage) {
     return { error: "कृपया कोई संदेश या प्रश्न लिखें।" };
@@ -132,6 +143,45 @@ function buildAssistantPayload(body) {
     ? `क्रिएटर का चैनल: "${String(channelName).slice(0, 80)}" (विषय: ${String(niche || "YouTube Creator").slice(0, 80)})।`
     : "क्रिएटर का चैनल: स्वतंत्र YouTube क्रिएटर।";
 
+  const personaMap = {
+    teacher:
+      "ACTIVE PERSONA — TEACHER MODE: Act like a patient, encouraging Indian teacher/mentor. Explain concepts step-by-step from basics using clear analogies, simple examples, bullet points, and a quick recap at the end.",
+    coder:
+      "ACTIVE PERSONA — CODER MODE: Act like a sharp senior software engineer. Give clean, copy-paste-ready code blocks with minimal fluff, brief explanations of key logic, common bugs to avoid, and performance tips.",
+    creator:
+      "ACTIVE PERSONA — YOUTUBE CREATOR MODE: Act like a viral YouTube growth strategist. Focus on high-CTR titles, 3-second scroll-stopping hooks, retention pacing, SEO keywords, thumbnails, and monetization tips.",
+    roast:
+      "ACTIVE PERSONA — ROAST / FUN MODE: Be witty, playful, funny, and full of desi banter like a cool best friend! Drop light humorous roasts (always friendly, respectful, never hateful or abusive) while still giving a smart, helpful answer.",
+  };
+  const personaDirective = personaMap[String(persona || "default")] || "";
+
+  const lengthDirective =
+    replyLength === "short"
+      ? "REPLY LENGTH MODE — SHORT & CRISP: Keep the answer very concise, direct, and scannable (2 to 5 crisp sentences or short bullets max)."
+      : replyLength === "detailed"
+      ? "REPLY LENGTH MODE — DEEP DETAILED: Provide a thorough, comprehensive, well-structured answer with clear headings, examples, step-by-step points, and practical takeaways."
+      : "";
+
+  const liveCustomRule =
+    typeof customSystemInstruction === "string" && customSystemInstruction.trim()
+      ? `LIVE DEVELOPER SYSTEM OVERRIDE:\n${customSystemInstruction.trim().slice(0, 1200)}`
+      : "";
+
+  const rememberParts = [];
+  if (rememberMe && typeof rememberMe === "object") {
+    if (typeof rememberMe.userName === "string" && rememberMe.userName.trim()) {
+      rememberParts.push(`User's Name: ${rememberMe.userName.trim().slice(0, 60)}`);
+    }
+    if (typeof rememberMe.channelName === "string" && rememberMe.channelName.trim()) {
+      rememberParts.push(`User's Channel: ${rememberMe.channelName.trim().slice(0, 80)}`);
+    }
+    if (typeof rememberMe.preferredLanguage === "string" && rememberMe.preferredLanguage.trim()) {
+      rememberParts.push(`Preferred Language: ${rememberMe.preferredLanguage.trim().slice(0, 30)}`);
+    }
+  }
+  const rememberLine =
+    rememberParts.length > 0 ? `REMEMBER ME PROFILE (always personalize using this): ${rememberParts.join(" | ")}` : "";
+
   const { memoryBlock, recentTurns } = formatMemoryVaultContext(memoryVault, history);
 
   const isFirstTurn =
@@ -140,6 +190,10 @@ function buildAssistantPayload(body) {
 
   const systemInstruction = [
     "You are **Future Verse AI** — a warm, energetic, super-smart AI friend and all-purpose expert who feels like a helpful peer (never robotic, never stiff).",
+    personaDirective,
+    lengthDirective,
+    liveCustomRule,
+    rememberLine,
     channelContext,
     memoryBlock,
     "Developer / Creator: Ayan (अयान)",

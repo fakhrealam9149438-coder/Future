@@ -12,7 +12,8 @@ import {
 } from "../types/studio";
 
 const SETTINGS_KEY = "creatorbot_studio_settings_public_v1";
-const SETTINGS_MALE_VOICE_MIGRATED_KEY = "creatorbot_male_voice_v1";
+const SETTINGS_MALE_VOICE_MIGRATED_KEY = "creatorbot_male_voice_v2";
+const VOICE_GENDER_KEY = "fv_voice_gender";
 const PROJECTS_KEY = "creatorbot_studio_projects_hi_v1";
 const FACE_LOCK_KEY = "creatorbot_face_lock_v1";
 const SCENES_4D_KEY = "creatorbot_scenes_4d_v1";
@@ -21,15 +22,34 @@ const FX_4D_KEY = "creatorbot_fx_4d_v1";
 export function loadStudioSettings(): StudioSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
+    const savedGender = localStorage.getItem(VOICE_GENDER_KEY);
+    const initialGender = savedGender === "female" ? "female" : savedGender === "male" ? "male" : null;
+    if (!raw) {
+      if (initialGender === "female") {
+        return { ...DEFAULT_SETTINGS, voiceGender: "female", speechPitch: 1.05, speechRate: 1.0 };
+      }
+      return DEFAULT_SETTINGS;
+    }
     const parsed = JSON.parse(raw);
     const migrated = localStorage.getItem(SETTINGS_MALE_VOICE_MIGRATED_KEY) === "1";
+    const voiceGender =
+      initialGender || (parsed.voiceGender === "female" ? "female" : "male");
     const resolvedPitch =
-      !migrated && (parsed.speechPitch === undefined || parsed.speechPitch === 1 || parsed.speechPitch === 1.0)
-        ? 0.82
+      !migrated && voiceGender === "male" && (parsed.speechPitch === undefined || parsed.speechPitch >= 0.8)
+        ? 0.65
         : typeof parsed.speechPitch === "number"
         ? parsed.speechPitch
-        : DEFAULT_SETTINGS.speechPitch;
+        : voiceGender === "male"
+        ? 0.65
+        : 1.05;
+    const resolvedRate =
+      !migrated && voiceGender === "male" && (parsed.speechRate === undefined || parsed.speechRate >= 0.96)
+        ? 0.92
+        : typeof parsed.speechRate === "number"
+        ? parsed.speechRate
+        : voiceGender === "male"
+        ? 0.92
+        : 1.0;
     if (!migrated) {
       localStorage.setItem(SETTINGS_MALE_VOICE_MIGRATED_KEY, "1");
     }
@@ -39,7 +59,6 @@ export function loadStudioSettings(): StudioSettings {
       parsed.channelName.trim() !== "CreatorBot Studio"
         ? parsed.channelName
         : "Future Verse AI";
-    const voiceGender = parsed.voiceGender === "female" ? "female" : "male";
     const { pin: _oldPin, lockOnStartup: _oldLock, ...cleanParsed } = parsed;
     void _oldPin;
     void _oldLock;
@@ -48,7 +67,7 @@ export function loadStudioSettings(): StudioSettings {
       ...cleanParsed,
       voiceGender,
       channelName,
-      speechRate: typeof parsed.speechRate === "number" ? parsed.speechRate : 0.98,
+      speechRate: resolvedRate,
       speechPitch: resolvedPitch,
     };
   } catch {
@@ -59,6 +78,7 @@ export function loadStudioSettings(): StudioSettings {
 export function saveStudioSettings(settings: StudioSettings): void {
   try {
     localStorage.setItem(SETTINGS_MALE_VOICE_MIGRATED_KEY, "1");
+    localStorage.setItem(VOICE_GENDER_KEY, settings.voiceGender);
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   } catch {
     // स्टोरेज एरर को सुरक्षित रूप से अनदेखा करें

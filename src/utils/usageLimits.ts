@@ -99,17 +99,19 @@ export function setDeveloperMode(enabled: boolean): void {
 }
 
 export function getRemainingQuota(type: UsageQuotaType, snapshot = getDailyUsage()): number {
+  if (type === "chat") return Number.POSITIVE_INFINITY;
   return Math.max(0, DAILY_LIMITS[type] - snapshot[type]);
 }
 
 export function canConsumeQuota(type: UsageQuotaType): boolean {
+  if (type === "chat") return true;
   if (isDeveloperModeEnabled()) return true;
   return getRemainingQuota(type) > 0;
 }
 
 export function consumeQuota(type: UsageQuotaType): DailyUsageSnapshot {
   const current = getDailyUsage();
-  if (isDeveloperModeEnabled()) return current;
+  if (type === "chat" || isDeveloperModeEnabled()) return current;
   const next: DailyUsageSnapshot = {
     ...current,
     [type]: Math.min(DAILY_LIMITS[type], current[type] + 1),

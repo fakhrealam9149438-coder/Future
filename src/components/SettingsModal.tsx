@@ -15,6 +15,7 @@ import {
   useStudioTheme,
 } from "../utils/themeStore";
 import { setDeveloperMode, useDailyUsage } from "../utils/usageLimits";
+import { DevControlPanel } from "./DevControlPanel";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -66,12 +67,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   if (!isOpen) return null;
 
   const handleGenderChange = (gender: VoiceGender) => {
+    try {
+      localStorage.setItem("fv_voice_gender", gender);
+    } catch {
+      // ignore
+    }
     setDraft((prev) => ({
       ...prev,
       voiceGender: gender,
       voiceName: "",
-      speechPitch: gender === "male" ? 0.82 : 1.05,
-      speechRate: gender === "male" ? 0.98 : 1.0,
+      speechPitch: gender === "male" ? 0.65 : 1.05,
+      speechRate: gender === "male" ? 0.92 : 1.0,
     }));
   };
 
@@ -142,20 +148,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label htmlFor="settings-voice-gender" className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
-                  Voice Gender (आवाज़ का लिंग)
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="settings-voice-gender" className="block text-xs font-medium text-[#CBD5E1]">
+                    Voice Gender (आवाज़ का लिंग)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      speakWithStudioVoice({
+                        text:
+                          draft.voiceGender === "male"
+                            ? "नमस्ते! मैं Future Verse AI हूँ — यह पुरुष आवाज़ का टेस्ट है।"
+                            : "नमस्ते! मैं Future Verse AI हूँ — यह महिला आवाज़ का टेस्ट है।",
+                        settings: draft,
+                      })
+                    }
+                    className="px-2 py-0.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] font-medium text-cyan-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <Volume2 className="w-3 h-3" />
+                    <span>Test Voice</span>
+                  </button>
+                </div>
                 <select
                   id="settings-voice-gender"
                   value={draft.voiceGender}
                   onChange={(e) => handleGenderChange(e.target.value as VoiceGender)}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#070A12] border border-white/10 text-sm text-white focus:border-cyan-400 focus:outline-none"
                 >
-                  <option value="male">Male — पुरुष (डिफ़ॉल्ट · गहरी आवाज़)</option>
-                  <option value="female">Female — महिला</option>
+                  <option value="male">Male (पुरुष · गहरी आवाज़)</option>
+                  <option value="female">Female (महिला)</option>
                 </select>
                 <p className="mt-1 text-[11px] text-[#64748B]">
-                  Android/ब्राउज़र में पुरुष हिंदी आवाज़ न हो तो पिच 0.78–0.85 ऑटो सेट होती है।
+                  {draft.voiceGender === "male"
+                    ? "पुरुष आवाज़ न मिलने पर ऑटो डीप पिच 0.65 और गति 0.92x लागू होती है।"
+                    : "महिला आवाज़ के लिए प्राकृतिक पिच 1.05 और गति 1.0x सेट रहती है।"}
                 </p>
               </div>
 
@@ -472,7 +498,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </p>
                     {isDevMode && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 whitespace-nowrap">
-                        DEV • Unlimited
+                        Unlimited (Dev Mode)
                       </span>
                     )}
                   </div>
@@ -576,6 +602,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {devError && <p className="text-[11px] text-rose-300">{devError}</p>}
               </div>
             )}
+
+            {isDevMode && <DevControlPanel />}
           </section>
 
           {/* बटन */}

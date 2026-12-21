@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="70%">
+      <stop offset="0%" stop-color="#0d1730" />
+      <stop offset="100%" stop-color="#03050a" />
+    </radialGradient>
+    <radialGradient id="orb" cx="38%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#1e2b4d" />
+      <stop offset="50%" stop-color="#0d1428" />
+      <stop offset="100%" stop-color="#05070e" />
+    </radialGradient>
+    <radialGradient id="aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.45" />
+      <stop offset="55%" stop-color="#a855f7" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="rgb" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee" />
+      <stop offset="38%" stop-color="#818cf8" />
+      <stop offset="72%" stop-color="#ec4899" />
+      <stop offset="100%" stop-color="#10b981" />
+    </linearGradient>
+    <linearGradient id="txt" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="55%" stop-color="#cffafe" />
+      <stop offset="100%" stop-color="#e9d5ff" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="220" fill="url(#aura)" />
+  <circle cx="256" cy="256" r="190" fill="none" stroke="url(#rgb)" stroke-width="14" stroke-dasharray="260 80 140 70" stroke-linecap="round" />
+  <circle cx="256" cy="256" r="160" fill="none" stroke="url(#rgb)" stroke-opacity="0.55" stroke-width="6" stroke-dasharray="60 46" />
+  <circle cx="256" cy="256" r="140" fill="url(#orb)" stroke="url(#rgb)" stroke-width="9" />
+  <ellipse cx="212" cy="176" rx="64" ry="26" fill="#ffffff" opacity="0.14" transform="rotate(-18 212 176)" />
+  <text x="256" y="268" text-anchor="middle" dominant-baseline="central" fill="url(#txt)" font-family="system-ui, -apple-system, sans-serif" font-size="126" font-weight="800" letter-spacing="-4">FV</text>
+</svg>

@@ -27,6 +27,23 @@ const MALE_VOICE_KEYWORDS = [
   "steffan",
   "roger",
   "ravi",
+  "hi-in-standard-b",
+  "hi-in-standard-d",
+  "standard-b",
+  "standard-d",
+  "wavenet-b",
+  "wavenet-d",
+  "neural2-b",
+  "neural2-d",
+  "en-in-standard-b",
+  "en-in-standard-d",
+  "en-in-wavenet-b",
+  "en-in-wavenet-d",
+  "amit",
+  "karan",
+  "suresh",
+  "rahul",
+  "vijay",
 ];
 
 const FEMALE_VOICE_KEYWORDS = [
@@ -53,6 +70,12 @@ const FEMALE_VOICE_KEYWORDS = [
   "ananya",
   "priya",
   "meera",
+  "hi-in-standard-a",
+  "hi-in-standard-c",
+  "standard-a",
+  "standard-c",
+  "wavenet-a",
+  "wavenet-c",
 ];
 
 export function detectVoiceGender(name: string): VoiceGender | "unknown" {
@@ -118,26 +141,28 @@ export function scoreVoiceForGender(
       name.includes("madhur") ||
       name.includes("hemant") ||
       name.includes("prabhat") ||
+      name.includes("rishi") ||
       name.includes("hi-in-madhurneural") ||
-      name.includes("hi-in-neural")
+      name.includes("hi-in-standard-b") ||
+      name.includes("hi-in-standard-d")
     ) {
-      score += 140;
-    } else if (name.includes("rishi") || name.includes("ravi") || name.includes("arjun")) {
-      score += 120;
+      score += 150;
+    } else if (name.includes("ravi") || name.includes("arjun") || name.includes("standard-b") || name.includes("standard-d")) {
+      score += 125;
     } else if (detected === "male") {
-      score += 100;
+      score += 105;
     } else if (detected === "female") {
-      score -= 65;
+      score -= 80;
     }
   } else {
     if (name.includes("swara") || name.includes("kalpana") || name.includes("neerja")) {
-      score += 140;
+      score += 150;
     } else if (name.includes("lekha") || name.includes("heera") || name.includes("aditi")) {
-      score += 120;
+      score += 125;
     } else if (detected === "female") {
-      score += 100;
+      score += 105;
     } else if (detected === "male") {
-      score -= 65;
+      score -= 80;
     }
   }
 
@@ -216,40 +241,44 @@ export interface ResolvedVoicePlayback {
 export function resolveVoicePlaybackConfig(
   voices: SpeechSynthesisVoice[],
   settings: StudioSettings,
-  language: StudioLanguage = settings.language
+  language: StudioLanguage = settings.language,
+  speedMultiplier = 1
 ): ResolvedVoicePlayback {
   const gender: VoiceGender = settings.voiceGender || "male";
   const chosen = selectPreferredVoice(voices, settings.voiceName, language, gender);
   const detected = chosen ? detectVoiceGender(chosen.name) : "unknown";
   const hasNativeGenderVoice = Boolean(chosen && detected === gender);
 
-  const rawRate = typeof settings.speechRate === "number" ? settings.speechRate : 0.98;
-  const rawPitch = typeof settings.speechPitch === "number" ? settings.speechPitch : 0.82;
+  const rawRate = typeof settings.speechRate === "number" ? settings.speechRate : gender === "male" ? 0.92 : 1.0;
+  const rawPitch = typeof settings.speechPitch === "number" ? settings.speechPitch : gender === "male" ? 0.65 : 1.05;
+  const speed = Number.isFinite(speedMultiplier) && speedMultiplier > 0 ? speedMultiplier : 1;
 
-  let rate = rawRate;
+  let baseRate = rawRate;
   let pitch = rawPitch;
   let fallbackTuningActive = false;
 
   if (gender === "male") {
     if (!hasNativeGenderVoice) {
-      // Android/browser without native Hindi male voice -> tune deeply so it clearly sounds male
-      pitch = Math.max(0.78, Math.min(0.85, rawPitch > 0.85 ? 0.82 : rawPitch));
-      rate = Math.max(0.95, Math.min(1.0, rawRate));
+      // No native Hindi/Indian male voice installed -> deep pitch 0.65 and slower rate 0.92 so it genuinely sounds masculine
+      pitch = 0.65;
+      baseRate = 0.92;
       fallbackTuningActive = true;
     } else {
-      pitch = Math.max(0.75, Math.min(1.0, rawPitch));
-      rate = Math.max(0.85, Math.min(1.25, rawRate));
+      pitch = Math.max(0.65, Math.min(0.95, rawPitch));
+      baseRate = Math.max(0.85, Math.min(1.15, rawRate));
     }
   } else {
     if (!hasNativeGenderVoice) {
-      pitch = Math.max(1.05, Math.min(1.18, rawPitch < 1.0 ? 1.1 : rawPitch));
-      rate = Math.max(0.95, Math.min(1.12, rawRate));
+      pitch = 1.05;
+      baseRate = 1.0;
       fallbackTuningActive = true;
     } else {
-      pitch = Math.max(0.9, Math.min(1.3, rawPitch < 0.92 ? 1.0 : rawPitch));
-      rate = Math.max(0.85, Math.min(1.25, rawRate));
+      pitch = Math.max(0.98, Math.min(1.25, rawPitch < 0.95 ? 1.05 : rawPitch));
+      baseRate = Math.max(0.88, Math.min(1.15, rawRate));
     }
   }
+
+  const rate = Math.max(0.6, Math.min(1.85, Number((baseRate * speed).toFixed(2))));
 
   return {
     voice: chosen,
@@ -332,6 +361,7 @@ export function speakWithStudioVoice(params: {
   settings: StudioSettings;
   language?: StudioLanguage;
   volume?: number;
+  speedMultiplier?: number;
   onStart?: () => void;
   onBoundary?: () => void;
   onEnd?: () => void;
@@ -342,6 +372,7 @@ export function speakWithStudioVoice(params: {
     settings,
     language = settings.language,
     volume = 1,
+    speedMultiplier = 1,
     onStart,
     onBoundary,
     onEnd,
@@ -367,10 +398,10 @@ export function speakWithStudioVoice(params: {
 
   const beginPlayback = async () => {
     if (myToken !== speakToken) return;
-    const voices = await loadVoicesAsync(650);
+    const voices = await loadVoicesAsync(900);
     if (myToken !== speakToken) return;
 
-    const config = resolveVoicePlaybackConfig(voices, settings, language);
+    const config = resolveVoicePlaybackConfig(voices, settings, language, speedMultiplier);
     const utterance = new SpeechSynthesisUtterance(spokenText);
 
     if (config.voice) {

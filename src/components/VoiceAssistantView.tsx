@@ -5,32 +5,60 @@ import {
   Brain,
   Check,
   Clapperboard,
+  Code2,
   Copy,
+  Download,
   FileText,
+  Flame,
+  GraduationCap,
+  History,
   Mic,
   MicOff,
-  Paperclip,
-  Play,
+  Minimize2,
+  Maximize2,
+  PanelLeftClose,
+  Plus,
+  RefreshCw,
   Send,
+  Sparkles,
   Square,
+  Trash2,
+  UserCheck,
   Volume2,
   VolumeX,
   X,
+  Youtube,
 } from "lucide-react";
 import {
   AssistantAction,
   ChatAttachment,
   ChatMessage,
   ChatModelId,
+  ChatPersonaId,
+  ChatSession,
   CompanionMood,
   HistoryItem,
   MemoryFact,
   MemoryVaultData,
+  RememberMeProfile,
+  ReplyLengthMode,
   StudioLanguage,
   StudioSettings,
   VideoPackage,
   VoiceGender,
 } from "../types/studio";
+import {
+  createNewSession,
+  deriveSessionTitle,
+  exportChatSessionAsTxt,
+  loadActiveSessionId,
+  loadChatSessions,
+  loadRememberMeProfile,
+  saveActiveSessionId,
+  saveChatSessions,
+  saveRememberMeProfile,
+} from "../utils/chatSessionsStore";
+import { useLiveDevConfig } from "../utils/devConfigStore";
 import { askFutureVerseAssistant, generateVideoPackageDirect } from "../utils/geminiClient";
 import {
   formatVoiceOptionLabel,
@@ -42,13 +70,7 @@ import {
 import { extractLocalUserHints } from "../utils/memoryVault";
 import { formatReplyPunctuation } from "../utils/replyFormatter";
 import { useSpeechToText } from "../utils/speechToText";
-import {
-  canConsumeQuota,
-  consumeQuota,
-  DAILY_LIMITS,
-  LIMIT_REACHED_MESSAGE,
-  useDailyUsage,
-} from "../utils/usageLimits";
+import { useDailyUsage } from "../utils/usageLimits";
 import { detectPhotoIntent, detectVideoIntent } from "../utils/videoIntent";
 import { CompanionFace } from "./CompanionFace";
 import { FutureVerseAvatar } from "./FutureVerseAvatar";
@@ -118,6 +140,20 @@ const QUICK_COMMANDS: Array<{ label: string; prompt: string; lang?: StudioLangua
   },
 ];
 
+const PERSONA_OPTIONS: Array<{
+  id: Exclude<ChatPersonaId, "default">;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  accent: string;
+}> = [
+  { id: "teacher", label: "Teacher Mode", icon: GraduationCap, accent: "text-amber-300 border-amber-400/45 bg-amber-500/15" },
+  { id: "coder", label: "Coder Mode", icon: Code2, accent: "text-cyan-300 border-cyan-400/45 bg-cyan-500/15" },
+  { id: "creator", label: "YouTube Creator", icon: Youtube, accent: "text-rose-300 border-rose-400/45 bg-rose-500/15" },
+  { id: "roast", label: "Roast / Fun", icon: Flame, accent: "text-fuchsia-300 border-fuchsia-400/45 bg-fuchsia-500/15" },
+];
+
+const SPEED_OPTIONS = [1, 1.25, 1.5] as const;
+
 const TAB_LABELS_HI: Record<string, string> = {
   assistant: "वॉइस असिस्टेंट",
   code: "Code Studio",
@@ -150,6 +186,9 @@ const ALLOWED_MIME_TYPES = new Set([
   "application/pdf",
 ]);
 
+const HANDS_FREE_KEY = "fv_hands_free_voice_v1";
+const SPEECH_SPEED_KEY = "fv_tts_speed_v1";
+
 export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
   settings,
   memoryVault,
@@ -162,8 +201,52 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
   onExecuteAction,
   onSaveHistory,
 }) => {
-  const messages = memoryVault.chatHistory;
-  const { remainingChat, isDevMode } = useDailyUsage();
+  const { isDevMode } = useDailyUsage();
+  const { config: liveConfig } = useLiveDevConfig();
+
+  // Multi-session Chat History (localStorage)
+  const [sessions, setSessions] = useState<ChatSession[]>(() =>
+    loadChatSessions(memoryVault.chatHistory)
+  );
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => {
+    const initialList = loadChatSessions(memoryVault.chatHistory);
+    const savedId = loadActiveSessionId(initialList[0].id);
+    return initialList.some((s) => s.id === savedId) ? savedId : initialList[0].id;
+  });
+  const [historySidebarOpen, setHistorySidebarOpen] = useState(false);
+
+  const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
+  const messages = activeSession?.messages || memoryVault.chatHistory;
+
+  // Remember Me Personal Profile
+  const [rememberMe, setRememberMe] = useState<RememberMeProfile>(() => {
+    const loaded = loadRememberMeProfile();
+    return {
+      userName: loaded.userName,
+      channelName: loaded.channelName || settings.channelName || "",
+      preferredLanguage: loaded.preferredLanguage || settings.language || "Hindi",
+    };
+  });
+  const [rememberDrawerOpen, setRememberDrawerOpen] = useState(false);
+  const [rememberSavedToast, setRememberSavedToast] = useState(false);
+
+  // Persona / Mood & Hands-Free & TTS Speed
+  const [persona, setPersona] = useState<ChatPersonaId>("default");
+  const [handsFree, setHandsFree] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(HANDS_FREE_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [speechSpeed, setSpeechSpeed] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(SPEECH_SPEED_KEY));
+      return SPEED_OPTIONS.includes(saved as (typeof SPEED_OPTIONS)[number]) ? saved : 1;
+    } catch {
+      return 1;
+    }
+  });
 
   const [inputText, setInputText] = useState("");
   const [interimTranscript, setInterimTranscript] = useState("");
@@ -174,12 +257,12 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [speechLevel, setSpeechLevel] = useState(0.75);
   const [mood, setMood] = useState<CompanionMood>("neutral");
-  const [muted, setMuted] = useState(!settings.autoSpeak);
+  const [muted, setMuted] = useState(!settings.autoSpeak || !liveConfig.features.voiceOutput);
   const [errorMsg, setErrorMsg] = useState("");
   const [speechSupported, setSpeechSupported] = useState(true);
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [selectedModel, setSelectedModel] = useState<ChatModelId>("gemini");
+  const [selectedModel, setSelectedModel] = useState<ChatModelId>(liveConfig.defaultModel || "gemini");
   const [attachment, setAttachment] = useState<ChatAttachment | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -187,6 +270,9 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const speakTimerRef = useRef<number | null>(null);
   const baseInputBeforeDictationRef = useRef("");
+  const latestInlineTranscriptRef = useRef("");
+  const wasInlineListeningRef = useRef(false);
+  const sendMessageRef = useRef<(text: string, opts?: { overrideLang?: StudioLanguage; replyLength?: ReplyLengthMode; forceSpeak?: boolean }) => Promise<void>>(async () => {});
 
   const inlineMic = useSpeechToText({
     initialLang: "hi-IN",
@@ -194,13 +280,58 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       const prefix = baseInputBeforeDictationRef.current
         ? `${baseInputBeforeDictationRef.current} `
         : "";
-      setInputText(`${prefix}${transcript}`);
+      const combined = `${prefix}${transcript}`.trim();
+      latestInlineTranscriptRef.current = combined;
+      setInputText(combined);
     },
   });
 
+  // Sync live dev default model when updated in Dev Panel
   useEffect(() => {
-    setMuted(!settings.autoSpeak);
-  }, [settings.autoSpeak]);
+    setSelectedModel(liveConfig.defaultModel || "gemini");
+  }, [liveConfig.defaultModel]);
+
+  useEffect(() => {
+    setMuted(!settings.autoSpeak || !liveConfig.features.voiceOutput);
+  }, [settings.autoSpeak, liveConfig.features.voiceOutput]);
+
+  useEffect(() => {
+    saveChatSessions(sessions);
+  }, [sessions]);
+
+  useEffect(() => {
+    if (activeSessionId) {
+      saveActiveSessionId(activeSessionId);
+    }
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HANDS_FREE_KEY, handsFree ? "true" : "false");
+    } catch {
+      // ignore
+    }
+  }, [handsFree]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPEECH_SPEED_KEY, String(speechSpeed));
+    } catch {
+      // ignore
+    }
+  }, [speechSpeed]);
+
+  // Hands-free auto-send when inline mic finishes listening
+  useEffect(() => {
+    if (wasInlineListeningRef.current && !inlineMic.isListening && handsFree) {
+      const captured = latestInlineTranscriptRef.current.trim();
+      if (captured) {
+        latestInlineTranscriptRef.current = "";
+        void sendMessageRef.current(captured, { forceSpeak: true });
+      }
+    }
+    wasInlineListeningRef.current = inlineMic.isListening;
+  }, [inlineMic.isListening, handsFree]);
 
   useEffect(() => {
     const win = window as unknown as {
@@ -228,7 +359,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
         try {
           recognitionRef.current.stop();
         } catch {
-          // अनदेखा करें
+          // ignore
         }
       }
       if (speakTimerRef.current) {
@@ -239,7 +370,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isThinking]);
+  }, [messages.length, isThinking, activeSessionId]);
 
   const stopSpeaking = () => {
     stopStudioVoice();
@@ -252,6 +383,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
   };
 
   const speakText = (text: string, lang: StudioLanguage, msgId?: string, force = false) => {
+    if (!liveConfig.features.voiceOutput && !force) return;
     if (muted && !force) return;
     stopSpeaking();
 
@@ -259,6 +391,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       text,
       settings,
       language: lang,
+      speedMultiplier: speechSpeed,
       onStart: () => {
         setIsSpeaking(true);
         setSpeakingMsgId(msgId || null);
@@ -286,6 +419,97 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     } catch {
       // ignore clipboard error
     }
+  };
+
+  const updateActiveSessionMessages = (
+    updater: (prev: ChatMessage[]) => ChatMessage[]
+  ) => {
+    setSessions((prev) =>
+      prev.map((sess) => {
+        if (sess.id !== activeSessionId) return sess;
+        const nextMsgs = updater(sess.messages);
+        return {
+          ...sess,
+          title: deriveSessionTitle(nextMsgs),
+          messages: nextMsgs,
+          updatedAt: new Date().toISOString(),
+        };
+      })
+    );
+  };
+
+  const handleNewChat = () => {
+    stopSpeaking();
+    const fresh = createNewSession(liveConfig.welcomeMessage || undefined);
+    setSessions((prev) => [fresh, ...prev]);
+    setActiveSessionId(fresh.id);
+    setHistorySidebarOpen(false);
+    setErrorMsg("");
+  };
+
+  const handleDeleteSession = (id: string) => {
+    setSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== id);
+      if (remaining.length === 0) {
+        const fresh = createNewSession(liveConfig.welcomeMessage || undefined);
+        setActiveSessionId(fresh.id);
+        return [fresh];
+      }
+      if (id === activeSessionId) {
+        setActiveSessionId(remaining[0].id);
+      }
+      return remaining;
+    });
+  };
+
+  const handleSaveRememberMe = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned: RememberMeProfile = {
+      userName: rememberMe.userName.trim(),
+      channelName: rememberMe.channelName.trim(),
+      preferredLanguage: rememberMe.preferredLanguage,
+    };
+    setRememberMe(cleaned);
+    saveRememberMeProfile(cleaned);
+
+    const factsToAdd: MemoryFact[] = [];
+    if (cleaned.userName) {
+      factsToAdd.push({
+        id: `rm-name-${Date.now()}`,
+        text: `User ka naam ${cleaned.userName} hai.`,
+        category: "संदर्भ",
+        createdAt: new Date().toISOString().slice(0, 10),
+      });
+    }
+    if (cleaned.channelName) {
+      factsToAdd.push({
+        id: `rm-ch-${Date.now() + 1}`,
+        text: `User ke channel ka naam "${cleaned.channelName}" hai.`,
+        category: "चैनल तथ्य",
+        createdAt: new Date().toISOString().slice(0, 10),
+      });
+    }
+    if (cleaned.preferredLanguage) {
+      onChangeLanguage(cleaned.preferredLanguage);
+    }
+
+    if (factsToAdd.length > 0) {
+      onUpdateMemoryVault((prev) => {
+        const existingLower = new Set(prev.facts.map((f) => f.text.toLowerCase()));
+        const unique = factsToAdd.filter((f) => !existingLower.has(f.text.toLowerCase()));
+        if (unique.length === 0) return prev;
+        return {
+          ...prev,
+          facts: [...unique, ...prev.facts],
+          updatedAt: new Date().toISOString(),
+        };
+      });
+    }
+    setRememberSavedToast(true);
+    window.setTimeout(() => {
+      setRememberSavedToast(false);
+      setRememberDrawerOpen(false);
+    }, 800);
   };
 
   const handlePickAttachment = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -320,36 +544,38 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const sendMessage = async (textToSend: string, overrideLang?: StudioLanguage) => {
-    const currentAttachment = attachment;
+  const sendMessage = async (
+    textToSend: string,
+    opts?: {
+      overrideLang?: StudioLanguage;
+      replyLength?: ReplyLengthMode;
+      forceSpeak?: boolean;
+      skipUserBubble?: boolean;
+    }
+  ) => {
+    const currentAttachment = opts?.skipUserBubble ? null : attachment;
     const trimmed =
       textToSend.trim() ||
       (currentAttachment ? "Ise step-by-step solve aur explain karo." : "");
     if (!trimmed || isThinking) return;
 
-    const activeLang = overrideLang ?? settings.language;
-    if (overrideLang && overrideLang !== settings.language) {
-      onChangeLanguage(overrideLang);
+    const activeLang = opts?.overrideLang ?? settings.language;
+    if (opts?.overrideLang && opts.overrideLang !== settings.language) {
+      onChangeLanguage(opts.overrideLang);
     }
 
-    const isPhotoRequest = !currentAttachment && detectPhotoIntent(trimmed);
-    const isVideoRequest = !currentAttachment && !isPhotoRequest && detectVideoIntent(trimmed);
-
-    // #15 Daily free usage guard BEFORE hitting any Gemini API endpoint
-    if (!isPhotoRequest) {
-      const quotaType = isVideoRequest ? "video" : "chat";
-      if (!canConsumeQuota(quotaType)) {
-        setErrorMsg(LIMIT_REACHED_MESSAGE);
-        setMood("neutral");
-        return;
-      }
-    }
+    const isPhotoRequest = !opts?.replyLength && !currentAttachment && detectPhotoIntent(trimmed);
+    const isVideoRequest =
+      !opts?.replyLength && !currentAttachment && !isPhotoRequest && detectVideoIntent(trimmed);
 
     setErrorMsg("");
     setInputText("");
     baseInputBeforeDictationRef.current = "";
+    latestInlineTranscriptRef.current = "";
     setInterimTranscript("");
-    setAttachment(null);
+    if (!opts?.skipUserBubble) {
+      setAttachment(null);
+    }
     stopSpeaking();
 
     const nowLabel = new Date().toLocaleTimeString("hi-IN", { hour: "2-digit", minute: "2-digit" });
@@ -363,7 +589,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       attachmentMime: currentAttachment?.mimeType,
     };
 
-    const localHints = extractLocalUserHints(trimmed);
+    const localHints = opts?.skipUserBubble ? [] : extractLocalUserHints(trimmed);
     const mergedNewFacts: MemoryFact[] = localHints
       .filter(
         (h) => !memoryVault.facts.some((f) => f.text.trim().toLowerCase() === h.text.trim().toLowerCase())
@@ -376,18 +602,23 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       }));
 
     const nextFacts = mergedNewFacts.length > 0 ? [...mergedNewFacts, ...memoryVault.facts] : memoryVault.facts;
-    const nextHistory = [...messages, userMsg];
-    onUpdateMemoryVault((prev) => {
-      const uniqueNew = mergedNewFacts.filter(
-        (nf) => !prev.facts.some((f) => f.text.trim().toLowerCase() === nf.text.trim().toLowerCase())
-      );
-      return {
-        ...prev,
-        facts: uniqueNew.length > 0 ? [...uniqueNew, ...prev.facts] : prev.facts,
-        chatHistory: [...prev.chatHistory, userMsg],
-        updatedAt: new Date().toISOString(),
-      };
-    });
+    const nextHistory = opts?.skipUserBubble ? messages : [...messages, userMsg];
+
+    if (!opts?.skipUserBubble) {
+      updateActiveSessionMessages((prev) => [...prev, userMsg]);
+      onUpdateMemoryVault((prev) => {
+        const uniqueNew = mergedNewFacts.filter(
+          (nf) => !prev.facts.some((f) => f.text.trim().toLowerCase() === nf.text.trim().toLowerCase())
+        );
+        return {
+          ...prev,
+          facts: uniqueNew.length > 0 ? [...uniqueNew, ...prev.facts] : prev.facts,
+          chatHistory: [...prev.chatHistory, userMsg],
+          updatedAt: new Date().toISOString(),
+        };
+      });
+    }
+
     setIsThinking(true);
     setThinkingMode(isVideoRequest ? "video" : "chat");
     setMood("thinking");
@@ -400,11 +631,10 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       };
 
       if (isVideoRequest) {
-        consumeQuota("video");
         const videoData = await generateVideoPackageDirect({
           message: trimmed,
           language: activeLang,
-          channelName: settings.channelName,
+          channelName: rememberMe.channelName || settings.channelName,
           niche: settings.channelNiche,
           defaultAspect: settings.defaultAspect,
           history: nextHistory.slice(-10).map((m) => ({ role: m.role, text: m.text })),
@@ -428,6 +658,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
           videoPackage: videoData.videoPackage,
         };
 
+        updateActiveSessionMessages((prev) => [...prev, botMsg]);
         onUpdateMemoryVault((prev) => {
           const alreadyHas =
             remembered &&
@@ -460,7 +691,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
         }
 
         setMood("excited");
-        speakText(botMsg.text, activeLang, botMsg.id);
+        speakText(botMsg.text, activeLang, botMsg.id, Boolean(opts?.forceSpeak));
         return;
       }
 
@@ -472,29 +703,33 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
           timestamp: new Date().toLocaleTimeString("hi-IN", { hour: "2-digit", minute: "2-digit" }),
           actionLabel: "खोला गया: फोटो जनरेटर",
         };
+        updateActiveSessionMessages((prev) => [...prev, botMsg]);
         onUpdateMemoryVault((prev) => ({
           ...prev,
           chatHistory: [...prev.chatHistory, botMsg],
           updatedAt: new Date().toISOString(),
         }));
         setMood("excited");
-        speakText(botMsg.text, activeLang, botMsg.id);
+        speakText(botMsg.text, activeLang, botMsg.id, Boolean(opts?.forceSpeak));
         setTimeout(() => {
           onExecuteAction({ type: "open_tab", tab: "photo" });
         }, 600);
         return;
       }
 
-      consumeQuota("chat");
       const data = await askFutureVerseAssistant({
         message: trimmed,
         language: activeLang,
-        channelName: settings.channelName,
+        channelName: rememberMe.channelName || settings.channelName,
         niche: settings.channelNiche,
         history: nextHistory.slice(-10).map((m) => ({ role: m.role, text: m.text })),
         memoryVault: vaultForRequest,
         modelId: selectedModel,
         attachment: currentAttachment || undefined,
+        persona,
+        replyLength: opts?.replyLength || "normal",
+        customSystemInstruction: liveConfig.customSystemInstruction,
+        rememberMe,
       });
 
       const formattedReply = formatReplyPunctuation(data.reply);
@@ -520,6 +755,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
         fallbackNotice: data.fallbackNotice,
       };
 
+      updateActiveSessionMessages((prev) => [...prev, botMsg]);
       onUpdateMemoryVault((prev) => {
         const alreadyHas =
           remembered &&
@@ -552,7 +788,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       }
 
       setMood(data.expression || "happy");
-      speakText(data.reply, activeLang, botMsg.id);
+      speakText(data.reply, activeLang, botMsg.id, Boolean(opts?.forceSpeak));
 
       if (data.action && data.action.type !== "none") {
         setTimeout(() => {
@@ -565,6 +801,39 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       setMood("neutral");
     } finally {
       setIsThinking(false);
+    }
+  };
+
+  sendMessageRef.current = sendMessage;
+
+  const findPrecedingUserPrompt = (msgIndex: number): string => {
+    for (let i = msgIndex - 1; i >= 0; i--) {
+      if (messages[i]?.role === "user" && messages[i].text.trim()) {
+        return messages[i].text.trim();
+      }
+    }
+    return "";
+  };
+
+  const handleQuickReplyAction = (
+    msgIndex: number,
+    mode: "regenerate" | "short" | "detailed"
+  ) => {
+    if (isThinking) return;
+    const prompt = findPrecedingUserPrompt(msgIndex);
+    if (!prompt) return;
+    if (mode === "regenerate") {
+      void sendMessage(prompt, { skipUserBubble: true, replyLength: "normal" });
+    } else if (mode === "short") {
+      void sendMessage(`${prompt}\n(Give a short, crisp answer.)`, {
+        skipUserBubble: true,
+        replyLength: "short",
+      });
+    } else {
+      void sendMessage(`${prompt}\n(Give a deep, detailed answer with examples.)`, {
+        skipUserBubble: true,
+        replyLength: "detailed",
+      });
     }
   };
 
@@ -626,7 +895,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     recognition.onend = () => {
       setIsListening(false);
       if (finalTranscript.trim()) {
-        sendMessage(finalTranscript.trim());
+        void sendMessage(finalTranscript.trim(), { forceSpeak: handsFree });
       } else {
         setMood("neutral");
       }
@@ -651,7 +920,12 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     ? "Speaking..."
     : "Ready";
 
-  const voiceConfig = resolveVoicePlaybackConfig(availableVoices, settings, settings.language);
+  const voiceConfig = resolveVoicePlaybackConfig(
+    availableVoices,
+    settings,
+    settings.language,
+    speechSpeed
+  );
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
@@ -697,12 +971,12 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
         </div>
 
         <div className="space-y-4">
-          <div className="flex items-center justify-center gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={toggleListening}
               disabled={!speechSupported || isThinking}
-              className={`px-6 py-3 rounded-lg text-sm font-semibold transition-all flex items-center gap-2.5 cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+              className={`px-5 py-3 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap disabled:opacity-50 ${
                 isListening
                   ? "bg-[#F43F5E] text-white shadow-lg shadow-[#F43F5E]/30"
                   : "bg-gradient-to-r from-[#06B6D4] via-[#6366F1] to-[#A855F7] hover:brightness-110 text-white shadow-lg shadow-[#6366F1]/25"
@@ -725,10 +999,11 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
               <button
                 type="button"
                 onClick={stopSpeaking}
-                aria-label="बोलना रोकें"
-                className="p-3 rounded-lg bg-[#191D26] border border-[#22D3EE]/40 text-[#22D3EE] hover:bg-[#222836] transition-colors cursor-pointer"
+                aria-label="Stop Speaking"
+                className="px-3.5 py-3 rounded-lg bg-rose-500/20 border border-rose-400/50 text-rose-200 hover:bg-rose-500/30 transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap"
               >
-                <Square className="w-4 h-4 fill-current" />
+                <Square className="w-3.5 h-3.5 fill-current" />
+                <span>Stop Speaking</span>
               </button>
             ) : (
               <button
@@ -742,10 +1017,43 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
             )}
           </div>
 
-          {/* आवाज़ का लिंग (Male / Female) और Voice Selector */}
+          {/* Hands-Free Auto-Send + Speed Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <button
+              type="button"
+              onClick={() => setHandsFree((h) => !h)}
+              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                handsFree
+                  ? "bg-emerald-500/15 border-emerald-400/45 text-emerald-200"
+                  : "bg-[#0B0D11] border-white/[0.08] text-[#94A3B8] hover:text-white"
+              }`}
+            >
+              <Mic className="w-3 h-3" />
+              <span>Hands-Free: {handsFree ? "ON" : "OFF"}</span>
+            </button>
+
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#0B0D11] border border-white/[0.08]">
+              <span className="text-[10px] text-[#64748B] px-1.5">Speed</span>
+              {SPEED_OPTIONS.map((spd) => (
+                <button
+                  key={spd}
+                  type="button"
+                  onClick={() => setSpeechSpeed(spd)}
+                  className={`px-2 py-0.5 rounded text-[11px] font-mono font-medium cursor-pointer transition-colors ${
+                    speechSpeed === spd
+                      ? "bg-cyan-500/20 text-cyan-200"
+                      : "text-[#94A3B8] hover:text-white"
+                  }`}
+                >
+                  {spd}x
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* आवाज़ का लिंग (Male / Female), Test Voice और Voice Selector */}
           <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-[#94A3B8]">Voice Gender · आवाज़</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#0B0D11] border border-white/[0.08]">
                 {(["male", "female"] as VoiceGender[]).map((g) => (
                   <button
@@ -762,12 +1070,6 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                   </button>
                 ))}
               </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="assistant-voice-selector" className="text-xs text-[#94A3B8]">
-                आवाज़ चुनें (Voice Selector) · पिच {voiceConfig.pitch.toFixed(2)} · गति {voiceConfig.rate.toFixed(2)}x
-              </label>
               <button
                 type="button"
                 onClick={() =>
@@ -780,10 +1082,20 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                     true
                   )
                 }
-                className="text-[11px] font-medium text-[#22D3EE] hover:text-white cursor-pointer whitespace-nowrap"
+                className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] font-medium text-cyan-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
               >
-                टेस्ट करें
+                <Volume2 className="w-3 h-3" />
+                <span>Test Voice</span>
               </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="assistant-voice-selector" className="text-[11px] text-[#94A3B8]">
+                Pitch {voiceConfig.pitch.toFixed(2)} · Rate {voiceConfig.rate.toFixed(2)}x
+                {voiceConfig.fallbackTuningActive && settings.voiceGender === "male"
+                  ? " (Deep Male)"
+                  : ""}
+              </label>
             </div>
             <select
               id="assistant-voice-selector"
@@ -793,7 +1105,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
             >
               <option value="">
                 {settings.voiceGender === "male"
-                  ? "ऑटो (पुरुष हिंदी/इंग्लिश · hi-IN-Neural / Madhur / Hemant)"
+                  ? "ऑटो (पुरुष हिंदी/इंग्लिश · Madhur / Hemant / Rishi)"
                   : "ऑटो (महिला हिंदी/इंग्लिश · Swara / Kalpana / Neerja)"}
               </option>
               {sortVoicesForSelector(availableVoices, settings.voiceGender, settings.language).map(
@@ -804,11 +1116,6 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                 )
               )}
             </select>
-            {voiceConfig.fallbackTuningActive && settings.voiceGender === "male" && (
-              <p className="text-[11px] text-[#64748B]">
-                Pitch {voiceConfig.pitch.toFixed(2)} · Rate {voiceConfig.rate.toFixed(2)}x
-              </p>
-            )}
           </div>
 
           <div className="pt-4 border-t border-white/[0.07]">
@@ -817,7 +1124,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                 <button
                   key={cmd.label}
                   type="button"
-                  onClick={() => sendMessage(cmd.prompt, cmd.lang)}
+                  onClick={() => sendMessage(cmd.prompt, { overrideLang: cmd.lang })}
                   disabled={isThinking}
                   className="text-left px-3 py-2 rounded-lg bg-[#0B0D11] border border-white/[0.07] hover:border-[#22D3EE]/45 text-xs text-[#CBD5E1] hover:text-white transition-colors truncate cursor-pointer"
                 >
@@ -829,42 +1136,247 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
         </div>
       </div>
 
-      {/* दायाँ बातचीत पैनल + ऑटो वीडियो मोड पैकेज */}
-      <div className="xl:col-span-7 rounded-xl bg-[#13161C] border border-white/[0.08] flex flex-col min-h-[540px] max-h-[720px]">
-        <div className="px-5 sm:px-6 py-3.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <FutureVerseAvatar size={32} isSpeaking={isSpeaking} isThinking={isThinking} />
-            <h3 className="font-display text-base font-semibold text-white truncate">
+      {/* दायाँ बातचीत पैनल + Collapsible History Sidebar + Personas + Remember Me */}
+      <div className="xl:col-span-7 rounded-xl bg-[#13161C] border border-white/[0.08] flex flex-col min-h-[560px] max-h-[760px] relative overflow-hidden">
+        {/* Collapsible Chat History Drawer inside Chat */}
+        {historySidebarOpen && (
+          <div className="absolute inset-0 z-20 flex">
+            <div
+              className="fixed sm:absolute inset-0 bg-black/65 backdrop-blur-xs"
+              onClick={() => setHistorySidebarOpen(false)}
+            />
+            <aside className="relative z-10 w-[260px] max-w-[85%] h-full bg-[#080D19] border-r border-white/[0.1] p-3.5 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <History className="w-4 h-4 text-cyan-300" />
+                  <span>Chat History</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHistorySidebarOpen(false)}
+                  aria-label="Close history"
+                  className="p-1 rounded-lg text-[#94A3B8] hover:text-white cursor-pointer"
+                >
+                  <PanelLeftClose className="w-4 h-4" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleNewChat}
+                className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-500/25 to-violet-600/25 border border-cyan-400/35 text-xs font-semibold text-white flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>+ New Chat</span>
+              </button>
+
+              <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
+                {sessions.map((sess) => {
+                  const active = sess.id === activeSessionId;
+                  return (
+                    <div
+                      key={sess.id}
+                      className={`group flex items-center gap-1.5 p-2 rounded-lg border transition-colors ${
+                        active
+                          ? "bg-cyan-500/15 border-cyan-400/40 text-white"
+                          : "bg-white/[0.02] border-transparent text-[#CBD5E1] hover:bg-white/[0.05]"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSessionId(sess.id);
+                          setHistorySidebarOpen(false);
+                        }}
+                        className="flex-1 min-w-0 text-left text-xs truncate cursor-pointer"
+                      >
+                        {sess.title}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSession(sess.id)}
+                        title="Delete chat"
+                        aria-label="Delete chat"
+                        className="p-1 text-[#64748B] hover:text-rose-300 shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => exportChatSessionAsTxt(activeSession.title, messages)}
+                className="w-full py-2 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-xs font-medium text-[#E2E8F0] flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-cyan-300" />
+                <span>Download Chat (.txt)</span>
+              </button>
+            </aside>
+          </div>
+        )}
+
+        {/* Header */}
+        <div className="px-4 sm:px-5 py-3 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setHistorySidebarOpen(true)}
+              title="Chat History"
+              aria-label="Open chat history"
+              className="p-1.5 rounded-lg bg-[#060A14] hover:bg-white/10 border border-white/[0.08] text-[#CBD5E1] hover:text-white cursor-pointer shrink-0"
+            >
+              <History className="w-4 h-4" />
+            </button>
+            <FutureVerseAvatar size={30} isSpeaking={isSpeaking} isThinking={isThinking} />
+            <h3 className="font-display text-sm sm:text-base font-semibold text-white truncate">
               Future Verse AI
             </h3>
           </div>
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={handleNewChat}
+              title="New Chat"
+              className="px-2 py-1 rounded-lg bg-[#060A14] hover:bg-white/10 border border-white/[0.08] text-[11px] text-[#CBD5E1] hover:text-white flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3 h-3 text-cyan-300" />
+              <span className="hidden sm:inline">New</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exportChatSessionAsTxt(activeSession.title, messages)}
+              title="Download Chat (.txt)"
+              aria-label="Download Chat"
+              className="p-1.5 rounded-lg bg-[#060A14] hover:bg-white/10 border border-white/[0.08] text-[#CBD5E1] hover:text-cyan-200 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setRememberDrawerOpen((v) => !v)}
+              className={`px-2 py-1 rounded-lg border text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                rememberDrawerOpen || rememberMe.userName
+                  ? "bg-violet-500/15 border-violet-400/40 text-violet-200"
+                  : "bg-[#060A14] border-white/[0.08] text-[#CBD5E1] hover:text-white"
+              }`}
+            >
+              <UserCheck className="w-3 h-3" />
+              <span className="hidden sm:inline">
+                {rememberMe.userName ? rememberMe.userName : "Remember Me"}
+              </span>
+            </button>
             <span
-              className={`px-2.5 py-1 rounded-full text-[11px] font-mono border whitespace-nowrap ${
+              className={`px-2.5 py-1 rounded-full text-[10px] font-mono border whitespace-nowrap ${
                 isDevMode
                   ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-200"
-                  : remainingChat === 0
-                  ? "bg-rose-500/15 border-rose-400/35 text-rose-200"
                   : "bg-cyan-500/10 border-cyan-400/25 text-cyan-200"
               }`}
             >
-              {isDevMode ? "DEV • Unlimited" : `${remainingChat}/${DAILY_LIMITS.chat} chats left`}
+              {isDevMode ? "Unlimited (Dev Mode)" : "Unlimited Chat"}
             </span>
             <button
               type="button"
               onClick={onOpenMemoryVault}
-              className="px-2.5 py-1.5 rounded-lg bg-[#060A14] hover:bg-white/10 border border-white/[0.08] text-xs text-[#CBD5E1] hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              className="px-2 py-1 rounded-lg bg-[#060A14] hover:bg-white/10 border border-white/[0.08] text-[11px] text-[#CBD5E1] hover:text-white flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
-              <Brain className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Memory ({memoryVault.facts.length})</span>
+              <Brain className="w-3 h-3 text-cyan-400" />
+              <span>{memoryVault.facts.length}</span>
             </button>
           </div>
         </div>
 
-        <div className="fv-chat-scroll flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
-          {messages.map((msg) => {
+        {/* Compact Remember Me Card */}
+        {rememberDrawerOpen && (
+          <form
+            onSubmit={handleSaveRememberMe}
+            className="px-4 py-3 bg-[#090E1C] border-b border-violet-400/25 space-y-2"
+          >
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] font-semibold text-violet-200 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Smart Memory — Remember Me (Saved in localStorage)</span>
+              </p>
+              <button
+                type="button"
+                onClick={() => setRememberDrawerOpen(false)}
+                className="text-[#64748B] hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={rememberMe.userName}
+                onChange={(e) => setRememberMe((p) => ({ ...p, userName: e.target.value }))}
+                placeholder="Your Name..."
+                className="px-2.5 py-1.5 rounded-lg bg-[#050811] border border-white/10 text-xs text-white placeholder:text-[#64748B] focus:border-violet-400 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={rememberMe.channelName}
+                onChange={(e) => setRememberMe((p) => ({ ...p, channelName: e.target.value }))}
+                placeholder="Channel Name..."
+                className="px-2.5 py-1.5 rounded-lg bg-[#050811] border border-white/10 text-xs text-white placeholder:text-[#64748B] focus:border-violet-400 focus:outline-none"
+              />
+              <div className="flex gap-1.5">
+                <select
+                  value={rememberMe.preferredLanguage}
+                  onChange={(e) =>
+                    setRememberMe((p) => ({
+                      ...p,
+                      preferredLanguage: e.target.value as StudioLanguage,
+                    }))
+                  }
+                  className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-[#050811] border border-white/10 text-xs text-white focus:border-violet-400 focus:outline-none"
+                >
+                  <option value="Hindi">Hindi</option>
+                  <option value="Hinglish">Hinglish</option>
+                  <option value="English">English</option>
+                </select>
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-lg bg-violet-500 hover:bg-violet-400 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  {rememberSavedToast ? "Saved!" : "Save"}
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {/* AI Personas / Moods Selector */}
+        <div className="px-4 py-2 border-b border-white/[0.06] bg-[#0B0F1A]/60 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {PERSONA_OPTIONS.map((p) => {
+            const Icon = p.icon;
+            const active = persona === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setPersona((curr) => (curr === p.id ? "default" : p.id))}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  active
+                    ? p.accent
+                    : "bg-white/[0.03] border-white/[0.08] text-[#94A3B8] hover:text-white hover:border-white/20"
+                }`}
+              >
+                <Icon className="w-3 h-3" />
+                <span>{p.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Chat Messages */}
+        <div className="fv-chat-scroll flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+          {messages.map((msg, msgIdx) => {
             const isBot = msg.role === "assistant";
             const msgSpeaking = isSpeaking && speakingMsgId === msg.id;
+            const hasUserPrompt = isBot && Boolean(findPrecedingUserPrompt(msgIdx));
 
             return (
               <div
@@ -880,12 +1392,12 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                 )}
 
                 <div
-                  className={`flex flex-col min-w-0 max-w-[90%] ${
+                  className={`flex flex-col min-w-0 max-w-[92%] ${
                     isBot ? "items-start" : "items-end"
                   }`}
                 >
                   <div className="flex items-center gap-2 text-xs text-[#64748B] mb-1.5">
-                    <span>{isBot ? "Future Verse AI" : settings.channelName}</span>
+                    <span>{isBot ? "Future Verse AI" : rememberMe.userName || settings.channelName}</span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums">{msg.timestamp}</span>
                     {isBot && msg.text && (
@@ -981,7 +1493,6 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                           </button>
                         </div>
 
-                        {/* Hook */}
                         <div className="rounded-lg bg-[#0B0D11] border border-white/[0.07] p-3 space-y-1">
                           <span className="text-[11px] font-medium text-[#C084FC]">
                             शुरुआती हुक (0–3s Hook)
@@ -991,10 +1502,9 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                           </p>
                         </div>
 
-                        {/* Scene-by-Scene Visual Prompts */}
                         <div className="space-y-2.5">
                           <p className="text-xs font-medium text-white">
-                            दृश्य-दर-दृश्य विज़ुअल प्रॉम्प्ट्स (Scene-by-Scene Prompts)
+                            दृश्य-दर-दृश्य विज़ुअल प्रॉम्प्ट्स
                           </p>
                           {msg.videoPackage.scenes?.map((sc, sIdx) => {
                             const sceneCopyKey = `vp-${msg.id}-${sIdx}`;
@@ -1021,7 +1531,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                                     ) : (
                                       <Copy className="w-3 h-3" />
                                     )}
-                                    <span>{copiedKey === sceneCopyKey ? "कॉपी!" : "प्रॉम्प्ट"}</span>
+                                    <span>{copiedKey === sceneCopyKey ? "Copied!" : "Copy"}</span>
                                   </button>
                                 </div>
                                 <p className="text-[11px] text-[#94A3B8]">
@@ -1039,52 +1549,6 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                               </div>
                             );
                           })}
-                        </div>
-
-                        {/* Full Hindi Voiceover Script */}
-                        <div className="rounded-lg bg-[#0B0D11] border border-white/[0.07] p-3 space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-medium text-[#22D3EE]">
-                              पूरी हिंदी वॉइसओवर स्क्रिप्ट
-                            </span>
-                            <div className="flex items-center gap-3">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  speakText(
-                                    msg.videoPackage!.hindiVoiceoverScript,
-                                    "Hindi",
-                                    msg.id,
-                                    true
-                                  )
-                                }
-                                className="text-[11px] text-[#22D3EE] hover:text-white flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                              >
-                                <Play className="w-3 h-3" />
-                                <span>आवाज़ सुनें</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  copyText(
-                                    `vo-${msg.id}`,
-                                    msg.videoPackage!.hindiVoiceoverScript
-                                  )
-                                }
-                                className="text-[11px] text-[#94A3B8] hover:text-white flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                              >
-                                {copiedKey === `vo-${msg.id}` ? (
-                                  <Check className="w-3 h-3 text-[#10B981]" />
-                                ) : (
-                                  <Copy className="w-3 h-3" />
-                                )}
-                                <span>{copiedKey === `vo-${msg.id}` ? "कॉपी!" : "कॉपी"}</span>
-                              </button>
-                            </div>
-                          </div>
-                          <p className="text-xs text-[#E2E8F0] leading-relaxed whitespace-pre-line">
-                            {msg.videoPackage.hindiVoiceoverScript}
-                          </p>
                         </div>
                       </div>
                     )}
@@ -1124,6 +1588,56 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                       </div>
                     )}
                   </div>
+
+                  {/* Compact Quick Actions under EVERY AI reply */}
+                  {isBot && msg.text && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => copyText(`msg-${msg.id}`, msg.text)}
+                        className="px-2 py-0.5 rounded-md bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[10px] font-medium text-[#CBD5E1] hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        {copiedKey === `msg-${msg.id}` ? (
+                          <Check className="w-2.5 h-2.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-2.5 h-2.5" />
+                        )}
+                        <span>{copiedKey === `msg-${msg.id}` ? "Copied!" : "Copy"}</span>
+                      </button>
+
+                      {hasUserPrompt && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isThinking}
+                            onClick={() => handleQuickReplyAction(msgIdx, "regenerate")}
+                            className="px-2 py-0.5 rounded-md bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[10px] font-medium text-[#CBD5E1] hover:text-cyan-200 flex items-center gap-1 cursor-pointer disabled:opacity-40 transition-colors"
+                          >
+                            <RefreshCw className="w-2.5 h-2.5" />
+                            <span>Regenerate</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isThinking}
+                            onClick={() => handleQuickReplyAction(msgIdx, "short")}
+                            className="px-2 py-0.5 rounded-md bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[10px] font-medium text-[#CBD5E1] hover:text-cyan-200 flex items-center gap-1 cursor-pointer disabled:opacity-40 transition-colors"
+                          >
+                            <Minimize2 className="w-2.5 h-2.5" />
+                            <span>Short</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isThinking}
+                            onClick={() => handleQuickReplyAction(msgIdx, "detailed")}
+                            className="px-2 py-0.5 rounded-md bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[10px] font-medium text-[#CBD5E1] hover:text-cyan-200 flex items-center gap-1 cursor-pointer disabled:opacity-40 transition-colors"
+                          >
+                            <Maximize2 className="w-2.5 h-2.5" />
+                            <span>Detailed</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -1152,7 +1666,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
         </div>
 
         <div className="p-4 pt-3 border-t border-white/[0.08] space-y-2.5">
-          {/* #19 Free Multi-Model Switcher right above input */}
+          {/* Free Multi-Model Switcher + Dictation Lang */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <label htmlFor="chat-model-switcher" className="text-[11px] text-[#94A3B8] shrink-0">
@@ -1190,7 +1704,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
             </div>
           </div>
 
-          {/* #22 Staged Attachment Preview & Quick Chips */}
+          {/* Staged Attachment Preview & Quick Chips */}
           {attachment && (
             <div className="rounded-xl bg-[#060A14] border border-cyan-400/30 p-2.5 space-y-2">
               <div className="flex items-center gap-2.5">
@@ -1226,7 +1740,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                     key={chip}
                     type="button"
                     disabled={isThinking}
-                    onClick={() => sendMessage(chip)}
+                    onClick={() => void sendMessage(chip)}
                     className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-[11px] font-medium text-cyan-100 cursor-pointer"
                   >
                     {chip}
@@ -1238,7 +1752,13 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
 
           <LiveRgbWaveform
             active={inlineMic.isListening}
-            label={inlineMic.lang === "hi-IN" ? "Hindi voice sun raha hoon..." : "Listening (English)..."}
+            label={
+              handsFree
+                ? "Hands-Free ON — bolkar rukte hi auto-send hoga..."
+                : inlineMic.lang === "hi-IN"
+                ? "Hindi voice sun raha hoon..."
+                : "Listening (English)..."
+            }
           />
 
           {inlineMic.error && (
@@ -1256,7 +1776,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              sendMessage(inputText);
+              void sendMessage(inputText);
             }}
             className="flex items-center gap-2"
           >
@@ -1264,11 +1784,11 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isThinking}
-              title="Photo ya PDF attach karein (Max 5MB)"
-              aria-label="Attach photo or PDF"
+              title="Add Photo / Screenshot / PDF (Max 5MB)"
+              aria-label="Add photo or PDF"
               className="p-2.5 rounded-xl bg-[#060A14] border border-white/[0.1] hover:border-cyan-400/60 text-[#CBD5E1] hover:text-cyan-200 transition-colors cursor-pointer shrink-0 disabled:opacity-45"
             >
-              <Paperclip className="w-4 h-4" />
+              <Plus className="w-4 h-4" />
             </button>
 
             <input
@@ -1278,7 +1798,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                 setInputText(e.target.value);
                 baseInputBeforeDictationRef.current = e.target.value;
               }}
-              placeholder={attachment ? "Sawalo ke baare mein puchho..." : "Kuch bhi puchho..."}
+              placeholder={attachment ? "Photo/PDF ke baare mein puchho..." : "Kuch bhi puchho..."}
               className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-[#060A14] border border-white/[0.1] text-sm text-white placeholder:text-[#64748B] focus:border-cyan-400 focus:outline-none"
             />
 
@@ -1286,14 +1806,23 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
               type="button"
               onClick={() => {
                 baseInputBeforeDictationRef.current = inputText.trim();
+                latestInlineTranscriptRef.current = "";
                 inlineMic.toggleListening();
               }}
               disabled={isThinking}
               aria-label={inlineMic.isListening ? "Stop mic" : "Bolkar likhein"}
-              title={inlineMic.isListening ? "Sun raha hai..." : "Bolkar likhein"}
+              title={
+                handsFree
+                  ? "Hands-Free Mic (auto-send on stop)"
+                  : inlineMic.isListening
+                  ? "Sun raha hai..."
+                  : "Bolkar likhein"
+              }
               className={`p-2.5 rounded-xl border transition-all cursor-pointer shrink-0 ${
                 inlineMic.isListening
                   ? "bg-rose-500/25 border-rose-400 text-rose-200 shadow-lg shadow-rose-500/30 animate-pulse"
+                  : handsFree
+                  ? "bg-emerald-500/15 border-emerald-400/45 text-emerald-200 hover:bg-emerald-500/25"
                   : "bg-[#060A14] border-white/[0.1] text-[#CBD5E1] hover:text-cyan-200 hover:border-cyan-400/60"
               }`}
             >

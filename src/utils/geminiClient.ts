@@ -2,6 +2,7 @@ import {
   AssistantAction,
   ChatAttachment,
   ChatModelId,
+  ChatPersonaId,
   CodeLanguageId,
   CodeStudioResult,
   CompanionMood,
@@ -10,6 +11,8 @@ import {
   MetadataResult,
   PhotoQuality,
   PhotoStylePreset,
+  RememberMeProfile,
+  ReplyLengthMode,
   Scene4DItem,
   Scene4DSubtitle,
   StudioLanguage,
@@ -104,6 +107,10 @@ export async function askFutureVerseAssistant(params: {
   memoryVault?: MemoryVaultData;
   modelId?: ChatModelId;
   attachment?: ChatAttachment;
+  persona?: ChatPersonaId;
+  replyLength?: ReplyLengthMode;
+  customSystemInstruction?: string;
+  rememberMe?: RememberMeProfile;
 }): Promise<AssistantDirectReply> {
   const memoryPayload = buildCompactVaultPayload(params.memoryVault);
   return callServerGemini<AssistantDirectReply>({
@@ -115,6 +122,10 @@ export async function askFutureVerseAssistant(params: {
     history: params.history,
     memoryVault: memoryPayload,
     modelId: params.modelId || "gemini",
+    persona: params.persona || "default",
+    replyLength: params.replyLength || "normal",
+    customSystemInstruction: params.customSystemInstruction || "",
+    rememberMe: params.rememberMe,
     attachment: params.attachment
       ? {
           name: params.attachment.name,
