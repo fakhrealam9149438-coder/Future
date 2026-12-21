@@ -3,14 +3,20 @@ import { ChatModelId } from "../types/studio";
 
 export type DevAccentPreset = "default" | "neon-blue" | "red" | "green" | "purple";
 
+export type DevGlowSpeed = "slow" | "normal" | "fast";
+
 export interface LiveDevFeatures {
   voiceOutput: boolean;
   creatorTools: boolean;
   videoTab: boolean;
+  webSearch: boolean;
 }
 
 export interface LiveDevConfig {
   accentPreset: DevAccentPreset;
+  glowColor: string; // "" means use preset default, else #RRGGBB
+  bgDarkness: number; // 0..100 (0 = pure dark black, 100 = brighter slate tint)
+  glowSpeed: DevGlowSpeed;
   welcomeMessage: string;
   customSystemInstruction: string;
   defaultModel: ChatModelId;
@@ -23,6 +29,9 @@ const UPDATE_EVENT = "fv-dev-config-changed";
 
 export const DEFAULT_LIVE_DEV_CONFIG: LiveDevConfig = {
   accentPreset: "default",
+  glowColor: "",
+  bgDarkness: 92,
+  glowSpeed: "normal",
   welcomeMessage: "",
   customSystemInstruction: "",
   defaultModel: "gemini",
@@ -30,8 +39,9 @@ export const DEFAULT_LIVE_DEV_CONFIG: LiveDevConfig = {
     voiceOutput: true,
     creatorTools: true,
     videoTab: true,
+    webSearch: true,
   },
-  whatsNewBanner: "",
+  whatsNewBanner: "v3.0 Live: Search Grounding, Creator Tools Hub, Veo Storyboard, Quiz & Story Game, Mini Code Playground & Battle Mode!",
 };
 
 export const DEV_ACCENT_OPTIONS: Array<{
@@ -46,14 +56,51 @@ export const DEV_ACCENT_OPTIONS: Array<{
   { id: "purple", label: "Purple", swatch: "linear-gradient(90deg, #a855f7, #8b5cf6, #ec4899)" },
 ];
 
-export function applyDevAccentToDom(preset: DevAccentPreset): void {
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return `rgba(34,211,238,${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export function applyDevStyleToDom(config: LiveDevConfig): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  if (!preset || preset === "default") {
+  if (!config.accentPreset || config.accentPreset === "default") {
     root.removeAttribute("data-fv-accent");
   } else {
-    root.setAttribute("data-fv-accent", preset);
+    root.setAttribute("data-fv-accent", config.accentPreset);
   }
+
+  if (config.glowColor && /^#[0-9a-f]{6}$/i.test(config.glowColor)) {
+    root.style.setProperty("--fv-accent-1", config.glowColor);
+    root.style.setProperty("--fv-glow-a", hexToRgba(config.glowColor, 0.28));
+  } else {
+    root.style.removeProperty("--fv-accent-1");
+    root.style.removeProperty("--fv-glow-a");
+  }
+
+  const darkness = Math.max(40, Math.min(100, Number(config.bgDarkness) || 92));
+  const lum = Math.round(((100 - darkness) / 60) * 18); // 0..18 subtle dark slate shade
+  if (darkness !== 92) {
+    root.style.setProperty("--fv-bg", `rgb(${lum}, ${lum + 2}, ${lum + 8})`);
+  } else {
+    root.style.removeProperty("--fv-bg");
+  }
+
+  const durMap: Record<DevGlowSpeed, string> = {
+    slow: "16s",
+    normal: "9s",
+    fast: "3.5s",
+  };
+  root.style.setProperty("--fv-glow-duration", durMap[config.glowSpeed] || "9s");
+}
+
+export function applyDevAccentToDom(preset: DevAccentPreset): void {
+  const current = loadLiveDevConfig();
+  applyDevStyleToDom({ ...current, accentPreset: preset });
 }
 
 export function loadLiveDevConfig(): LiveDevConfig {
@@ -65,8 +112,15 @@ export function loadLiveDevConfig(): LiveDevConfig {
     const accentPreset = validAccents.includes(parsed.accentPreset as DevAccentPreset)
       ? (parsed.accentPreset as DevAccentPreset)
       : "default";
+    const validSpeeds: DevGlowSpeed[] = ["slow", "normal", "fast"];
+    const glowSpeed = validSpeeds.includes(parsed.glowSpeed as DevGlowSpeed)
+      ? (parsed.glowSpeed as DevGlowSpeed)
+      : "normal";
     return {
       accentPreset,
+      glowColor: typeof parsed.glowColor === "string" && /^#[0-9a-f]{6}$/i.test(parsed.glowColor) ? parsed.glowColor : "",
+      bgDarkness: typeof parsed.bgDarkness === "number" ? Math.max(40, Math.min(100, parsed.bgDarkness)) : 92,
+      glowSpeed,
       welcomeMessage: typeof parsed.welcomeMessage === "string" ? parsed.welcomeMessage : "",
       customSystemInstruction:
         typeof parsed.customSystemInstruction === "string" ? parsed.customSystemInstruction : "",
@@ -75,8 +129,12 @@ export function loadLiveDevConfig(): LiveDevConfig {
         voiceOutput: parsed.features?.voiceOutput !== false,
         creatorTools: parsed.features?.creatorTools !== false,
         videoTab: parsed.features?.videoTab !== false,
+        webSearch: parsed.features?.webSearch !== false,
       },
-      whatsNewBanner: typeof parsed.whatsNewBanner === "string" ? parsed.whatsNewBanner : "",
+      whatsNewBanner:
+        typeof parsed.whatsNewBanner === "string"
+          ? parsed.whatsNewBanner
+          : DEFAULT_LIVE_DEV_CONFIG.whatsNewBanner,
     };
   } catch {
     return DEFAULT_LIVE_DEV_CONFIG;
@@ -89,7 +147,7 @@ export function saveLiveDevConfig(next: LiveDevConfig): LiveDevConfig {
   } catch {
     // ignore storage errors
   }
-  applyDevAccentToDom(next.accentPreset);
+  applyDevStyleToDom(next);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(UPDATE_EVENT));
   }
@@ -102,7 +160,7 @@ export function resetLiveDevConfig(): LiveDevConfig {
   } catch {
     // ignore
   }
-  applyDevAccentToDom("default");
+  applyDevStyleToDom(DEFAULT_LIVE_DEV_CONFIG);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(UPDATE_EVENT));
   }
@@ -194,6 +252,27 @@ export function parseDevCommand(input: string, current: LiveDevConfig): ParsedCo
     next.features.videoTab = wantsOn && !wantsOff;
     changes.push(`Video Tab → ${next.features.videoTab ? "ON" : "OFF"}`);
   }
+  if (/(search|web\s*search|google\s*search)/i.test(lower) && (wantsOff || wantsOn)) {
+    next.features.webSearch = wantsOn && !wantsOff;
+    changes.push(`Web Search → ${next.features.webSearch ? "ON" : "OFF"}`);
+  }
+
+  // Custom hex glow color
+  const hexMatch = raw.match(/#([0-9a-f]{6})\b/i);
+  if (hexMatch) {
+    next.glowColor = `#${hexMatch[1].toLowerCase()}`;
+    changes.push(`Glow Color → ${next.glowColor}`);
+  }
+  if (/(speed\s*fast|glow\s*fast|tez\s*glow)/i.test(lower)) {
+    next.glowSpeed = "fast";
+    changes.push("Glow Speed → Fast");
+  } else if (/(speed\s*slow|glow\s*slow|dheema\s*glow)/i.test(lower)) {
+    next.glowSpeed = "slow";
+    changes.push("Glow Speed → Slow");
+  } else if (/(speed\s*normal|glow\s*normal)/i.test(lower)) {
+    next.glowSpeed = "normal";
+    changes.push("Glow Speed → Normal");
+  }
 
   // Welcome message
   const welcomeMatch = raw.match(/^(?:welcome|greeting|welcome message|swagat)\s*[:=-]?\s+(.+)$/i);
@@ -242,14 +321,14 @@ export function useLiveDevConfig() {
   const [config, setConfig] = useState<LiveDevConfig>(() => loadLiveDevConfig());
 
   useEffect(() => {
-    applyDevAccentToDom(config.accentPreset);
-  }, [config.accentPreset]);
+    applyDevStyleToDom(config);
+  }, [config]);
 
   useEffect(() => {
     const sync = () => {
       const latest = loadLiveDevConfig();
       setConfig(latest);
-      applyDevAccentToDom(latest.accentPreset);
+      applyDevStyleToDom(latest);
     };
     window.addEventListener(UPDATE_EVENT, sync);
     window.addEventListener("storage", sync);

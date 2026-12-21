@@ -18,13 +18,7 @@ import {
 import { generateYouTubeSeoDirect } from "../utils/geminiClient";
 import { useSpeechToText } from "../utils/speechToText";
 import { LiveRgbWaveform } from "./LiveRgbWaveform";
-import {
-  canConsumeQuota,
-  consumeQuota,
-  DAILY_LIMITS,
-  LIMIT_REACHED_MESSAGE,
-  useDailyUsage,
-} from "../utils/usageLimits";
+import { useDailyUsage } from "../utils/usageLimits";
 
 interface YouTubeSeoViewProps {
   defaultLanguage: StudioLanguage;
@@ -54,7 +48,7 @@ export const YouTubeSeoView: React.FC<YouTubeSeoViewProps> = ({
   const [errorMsg, setErrorMsg] = useState("");
   const [result, setResult] = useState<YouTubeSeoResult | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const { remainingChat, isDevMode } = useDailyUsage();
+  const { isDevMode } = useDailyUsage();
 
   const baseTopicRef = useRef("");
   const mic = useSpeechToText({
@@ -83,16 +77,11 @@ export const YouTubeSeoView: React.FC<YouTubeSeoViewProps> = ({
       return;
     }
     if (isLoading) return;
-    if (!canConsumeQuota("chat")) {
-      setErrorMsg(LIMIT_REACHED_MESSAGE);
-      return;
-    }
 
     setErrorMsg("");
     setIsLoading(true);
 
     try {
-      consumeQuota("chat");
       const data = await generateYouTubeSeoDirect({
         topic: clean,
         language,
@@ -164,12 +153,10 @@ export const YouTubeSeoView: React.FC<YouTubeSeoViewProps> = ({
             className={`px-2.5 py-1 rounded-full text-[11px] font-mono border whitespace-nowrap ${
               isDevMode
                 ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-200"
-                : remainingChat === 0
-                ? "bg-rose-500/15 border-rose-400/35 text-rose-200"
                 : "bg-cyan-500/10 border-cyan-400/25 text-cyan-200"
             }`}
           >
-            {isDevMode ? "DEV • Unlimited" : `${remainingChat}/${DAILY_LIMITS.chat} left`}
+            {isDevMode ? "Unlimited (Dev Mode)" : "Free SEO Pack"}
           </span>
         </div>
 

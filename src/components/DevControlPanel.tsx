@@ -200,20 +200,20 @@ export const DevControlPanel: React.FC = () => {
         )}
       </form>
 
-      {/* Theme Accent Color Override */}
-      <div className="space-y-1.5">
+      {/* Theme Accent Color Override + Custom RGB Glow Picker */}
+      <div className="space-y-2.5">
         <p className="text-[11px] font-medium text-[#CBD5E1] flex items-center gap-1.5">
           <Palette className="w-3.5 h-3.5 text-cyan-300" />
-          <span>Live Theme Accent Color</span>
+          <span>Live Theme Accent & Custom RGB Glow</span>
         </p>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
           {DEV_ACCENT_OPTIONS.map((opt) => {
-            const active = config.accentPreset === opt.id;
+            const active = config.accentPreset === opt.id && !config.glowColor;
             return (
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => updateConfig((prev) => ({ ...prev, accentPreset: opt.id }))}
+                onClick={() => updateConfig((prev) => ({ ...prev, accentPreset: opt.id, glowColor: "" }))}
                 className={`p-2 rounded-lg border text-left transition-all cursor-pointer space-y-1.5 ${
                   active
                     ? "bg-white/10 border-cyan-400/70"
@@ -225,6 +225,61 @@ export const DevControlPanel: React.FC = () => {
               </button>
             );
           })}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+          <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#060913] border border-white/10 text-[11px] text-[#CBD5E1]">
+            <span>Glow Color</span>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="color"
+                value={config.glowColor || "#22d3ee"}
+                onChange={(e) => updateConfig((prev) => ({ ...prev, glowColor: e.target.value }))}
+                className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
+              />
+              {config.glowColor && (
+                <button
+                  type="button"
+                  onClick={() => updateConfig((prev) => ({ ...prev, glowColor: "" }))}
+                  className="text-[10px] text-rose-300 cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </label>
+
+          <label className="flex flex-col gap-1 px-2.5 py-1.5 rounded-lg bg-[#060913] border border-white/10 text-[10px] text-[#CBD5E1]">
+            <div className="flex justify-between">
+              <span>BG Darkness</span>
+              <span className="font-mono text-cyan-300">{config.bgDarkness}%</span>
+            </div>
+            <input
+              type="range"
+              min={40}
+              max={100}
+              value={config.bgDarkness}
+              onChange={(e) => updateConfig((prev) => ({ ...prev, bgDarkness: Number(e.target.value) }))}
+              className="accent-cyan-400 cursor-pointer"
+            />
+          </label>
+
+          <div className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#060913] border border-white/10">
+            {(["slow", "normal", "fast"] as const).map((spd) => (
+              <button
+                key={spd}
+                type="button"
+                onClick={() => updateConfig((prev) => ({ ...prev, glowSpeed: spd }))}
+                className={`flex-1 py-1 rounded text-[10px] font-semibold capitalize cursor-pointer ${
+                  config.glowSpeed === spd
+                    ? "bg-cyan-500/20 border border-cyan-400/50 text-cyan-200"
+                    : "text-[#94A3B8] hover:text-white"
+                }`}
+              >
+                {spd}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -252,11 +307,12 @@ export const DevControlPanel: React.FC = () => {
 
         <div className="space-y-1.5">
           <p className="text-[11px] font-medium text-[#CBD5E1]">Feature Toggles</p>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             {([
               { key: "voiceOutput", label: "Voice" },
               { key: "creatorTools", label: "Creator" },
               { key: "videoTab", label: "Video" },
+              { key: "webSearch", label: "Search" },
             ] as const).map((item) => {
               const on = config.features[item.key];
               return (

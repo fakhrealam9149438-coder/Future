@@ -14,7 +14,9 @@ import {
   Menu,
   Palette,
   Settings as SettingsIcon,
+  Sparkles,
   TrendingUp,
+  Trophy,
   Wand2,
   X,
 } from "lucide-react";
@@ -80,6 +82,8 @@ import { PhotoGeneratorView } from "./components/PhotoGeneratorView";
 import { YouTubeSeoView } from "./components/YouTubeSeoView";
 import { HistoryView } from "./components/HistoryView";
 import { CodeStudioView } from "./components/CodeStudioView";
+import { CreatorToolsHubView } from "./components/CreatorToolsHubView";
+import { ChatExtrasModal, ExtrasModalMode } from "./components/ChatExtrasModal";
 import { DevPasscodeGate } from "./components/DevControlPanel";
 import { FutureVerseAvatar } from "./components/FutureVerseAvatar";
 import { OfflineIndicator } from "./components/OfflineIndicator";
@@ -99,6 +103,7 @@ const NAV_ITEMS: Array<{
   { id: "code", label: "Code Studio", shortLabel: "Code", icon: Code2 },
   { id: "scene4d", label: "3D/4D Studio", shortLabel: "3D/4D Video", icon: Box },
   { id: "photo", label: "Photo Generator", shortLabel: "Photo", icon: Wand2 },
+  { id: "creator", label: "Creator Tools", shortLabel: "Creator", icon: Sparkles },
   { id: "seo", label: "YouTube SEO", shortLabel: "SEO", icon: TrendingUp },
   { id: "thumbnail", label: "Thumbnail Maker", shortLabel: "Thumbnail", icon: ImageIcon },
   { id: "history", label: "History", shortLabel: "History", icon: History },
@@ -120,6 +125,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<StudioTab>("assistant");
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [extrasModal, setExtrasModal] = useState<ExtrasModalMode>(null);
   const [dismissedBanner, setDismissedBanner] = useState<string>("");
 
   const [metadataResult, setMetadataResult] = useState<MetadataResult | null>(null);
@@ -400,7 +406,10 @@ export default function App() {
     if (!liveDevConfig.features.videoTab && (item.id === "video" || item.id === "scene4d")) {
       return false;
     }
-    if (!liveDevConfig.features.creatorTools && (item.id === "seo" || item.id === "thumbnail" || item.id === "metadata")) {
+    if (
+      !liveDevConfig.features.creatorTools &&
+      (item.id === "creator" || item.id === "seo" || item.id === "thumbnail" || item.id === "metadata")
+    ) {
       return false;
     }
     return true;
@@ -587,6 +596,27 @@ export default function App() {
               <Palette className="w-3.5 h-3.5 text-cyan-300 hidden sm:inline" />
               <span className="hidden md:inline text-[11px]">{activeThemeMeta.label}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setExtrasModal("whatsnew")}
+              title="What's New in Future Verse AI v3.0"
+              aria-label="What's New v3.0"
+              className="hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/35 text-[11px] font-medium text-fuchsia-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer items-center gap-1"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-fuchsia-300" />
+              <span className="hidden md:inline">What's New v3.0</span>
+              <span className="md:hidden">v3.0</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setExtrasModal("profile")}
+              title="Creator Profile & Badges"
+              aria-label="Profile & Badges"
+              className="px-2 py-1.5 rounded-xl bg-amber-500/12 hover:bg-amber-500/22 border border-amber-400/30 text-[11px] font-medium text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1"
+            >
+              <Trophy className="w-3.5 h-3.5 text-amber-300" />
+              <span className="hidden lg:inline">Badges</span>
+            </button>
             {isDevMode && (
               <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 whitespace-nowrap">
                 Unlimited (Dev Mode)
@@ -612,17 +642,17 @@ export default function App() {
             {liveDevConfig.features.creatorTools && (
               <button
                 type="button"
-                onClick={() => setActiveTab("seo")}
-                aria-label="YouTube SEO"
-                title="YouTube SEO"
+                onClick={() => setActiveTab("creator")}
+                aria-label="Creator Tools"
+                title="Creator Tools Hub"
                 className={`lg:hidden px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
-                  activeTab === "seo"
+                  activeTab === "creator" || activeTab === "seo"
                     ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
                     : "bg-white/[0.05] border-white/[0.1] text-[#CBD5E1]"
                 }`}
               >
-                <TrendingUp className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">SEO</span>
+                <Sparkles className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Creator</span>
               </button>
             )}
             <button
@@ -665,6 +695,7 @@ export default function App() {
               onSendVideoPackageTo4D={handleSendVideoPackageTo4D}
               onExecuteAction={handleAssistantAction}
               onSaveHistory={handleAddHistory}
+              onOpenExtras={setExtrasModal}
             />
           )}
 
@@ -687,6 +718,18 @@ export default function App() {
             <PhotoGeneratorView
               defaultAspect={settings.defaultAspect}
               onSendToFaceLock={handleSendPhotoToFaceLock}
+              onSaveHistory={handleAddHistory}
+            />
+          )}
+
+          {activeTab === "creator" && (
+            <CreatorToolsHubView
+              defaultLanguage={settings.language}
+              defaultFormat={settings.defaultAspect === "16:9" ? "long" : "short"}
+              channelName={settings.channelName}
+              memoryVault={memoryVault}
+              thumbnailConfig={thumbnailConfig}
+              onChangeThumbnailConfig={setThumbnailConfig}
               onSaveHistory={handleAddHistory}
             />
           )}
@@ -822,6 +865,12 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onSave={handleSaveSettings}
         onResetAll={handleResetAll}
+      />
+
+      <ChatExtrasModal
+        mode={extrasModal}
+        language={settings.language}
+        onClose={() => setExtrasModal(null)}
       />
 
       <OfflineIndicator />

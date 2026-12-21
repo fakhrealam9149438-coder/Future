@@ -1,4 +1,4 @@
-export type StudioTab = "assistant" | "code" | "photo" | "seo" | "metadata" | "video" | "scene4d" | "thumbnail" | "history" | "planner" | "memory";
+export type StudioTab = "assistant" | "code" | "photo" | "seo" | "creator" | "metadata" | "video" | "scene4d" | "thumbnail" | "history" | "planner" | "memory";
 
 export type CodeLanguageId =
   | "auto"
@@ -22,6 +22,92 @@ export interface CodeStudioResult {
 }
 
 export type VoiceGender = "male" | "female";
+
+export type VoiceEffectId = "normal" | "robot" | "studio" | "radio" | "deep-bass";
+
+export interface SearchSource {
+  title: string;
+  uri: string;
+}
+
+export type CreatorToolMode = "voiceover" | "movie_recap" | "image_logo_prompt" | "lyrics";
+
+export type LyricsMood = "Sad" | "Motivational" | "Rap" | "Romantic";
+
+export interface CreatorToolResult {
+  title: string;
+  sections: Array<{ label: string; content: string }>;
+  fullText: string;
+  hashtags: string[];
+  extraTip: string;
+}
+
+export interface VeoStoryboardScene {
+  sceneNumber: number;
+  titleHi: string;
+  duration: string;
+  cameraAngle: string;
+  characterMotion: string;
+  hindiDialogue: string;
+  soundEffects: string;
+  veoPrompt: string;
+}
+
+export interface VeoStoryboard {
+  title: string;
+  hookHi: string;
+  styleLabel: string;
+  scenes: VeoStoryboardScene[];
+}
+
+export interface YouTubeChannelStats {
+  id: string;
+  title: string;
+  description: string;
+  customUrl: string;
+  thumbnail: string;
+  publishedAt: string;
+  subscriberCount: string;
+  hiddenSubscriberCount: boolean;
+  viewCount: string;
+  videoCount: string;
+  url: string;
+}
+
+export interface YouTubeVideoItem {
+  id: string;
+  title: string;
+  channelTitle: string;
+  thumbnail: string;
+  viewCount: string;
+  likeCount: string;
+  publishedAt: string;
+  url: string;
+}
+
+export interface QuizQuestion {
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface StoryTurn {
+  sceneTitle: string;
+  storyText: string;
+  mood: string;
+  isEnding: boolean;
+  choices: Array<{ id: "A" | "B"; label: string; hint: string }>;
+}
+
+export interface BattleReplyData {
+  gemini?: string;
+  openrouter?: string;
+  geminiModel?: string;
+  openrouterModel?: string;
+  geminiError?: string;
+  openrouterError?: string;
+}
 
 export type PhotoQuality = "4k" | "3k" | "2d";
 
@@ -144,6 +230,10 @@ export interface ChatMessage {
   attachmentMime?: string;
   modelBadge?: string;
   fallbackNotice?: string;
+  truncated?: boolean;
+  sources?: SearchSource[];
+  battleReply?: BattleReplyData;
+  promptRef?: string;
 }
 
 export interface GeneratedTitle {

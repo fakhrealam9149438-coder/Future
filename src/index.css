@@ -149,7 +149,7 @@
     );
     background-size: 300% 300%;
     opacity: calc(var(--fv-edge-opacity) * 0.42);
-    animation: fv-rgb-shift 9s linear infinite;
+    animation: fv-rgb-shift var(--fv-glow-duration, 9s) linear infinite;
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
     mask-composite: exclude;
@@ -166,7 +166,7 @@
       var(--fv-accent-1)
     );
     background-size: 300% 100%;
-    animation: fv-rgb-shift 7s linear infinite;
+    animation: fv-rgb-shift var(--fv-glow-duration, 7s) linear infinite;
     opacity: var(--fv-edge-opacity);
   }
 
@@ -184,7 +184,7 @@
         var(--fv-accent-1)
       ) border-box;
     background-size: 100% 100%, 300% 300%;
-    animation: fv-rgb-shift 6.5s linear infinite;
+    animation: fv-rgb-shift var(--fv-glow-duration, 6.5s) linear infinite;
   }
 
   h1, h2, h3, .font-display {

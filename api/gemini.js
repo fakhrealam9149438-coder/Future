@@ -130,11 +130,17 @@ function buildAssistantPayload(body) {
     memoryVault,
     persona,
     replyLength,
+    tone,
+    localDateTime,
+    continueFrom,
+    documentText,
+    documentName,
     customSystemInstruction,
     rememberMe,
+    webSearch,
   } = body;
-  const cleanMessage = typeof message === "string" ? message.trim().slice(0, 1500) : "";
-  if (!cleanMessage) {
+  const cleanMessage = typeof message === "string" ? message.trim().slice(0, 4000) : "";
+  if (!cleanMessage && !continueFrom) {
     return { error: "कृपया कोई संदेश या प्रश्न लिखें।" };
   }
 
@@ -155,16 +161,22 @@ function buildAssistantPayload(body) {
   };
   const personaDirective = personaMap[String(persona || "default")] || "";
 
+  const effectiveLength = tone || replyLength || "medium";
   const lengthDirective =
-    replyLength === "short"
-      ? "REPLY LENGTH MODE — SHORT & CRISP: Keep the answer very concise, direct, and scannable (2 to 5 crisp sentences or short bullets max)."
-      : replyLength === "detailed"
-      ? "REPLY LENGTH MODE — DEEP DETAILED: Provide a thorough, comprehensive, well-structured answer with clear headings, examples, step-by-step points, and practical takeaways."
-      : "";
+    effectiveLength === "short"
+      ? "REPLY LENGTH / TONE — SHORT (1-LINE / CRISP): Give a super crisp, direct answer (1 to 3 short sentences max, zero fluff)."
+      : effectiveLength === "detailed"
+      ? "REPLY LENGTH / TONE — DETAILED (PRO LEVEL): Provide a thorough, comprehensive, pro-level answer with clear headings, examples, step-by-step breakdown, and practical takeaways."
+      : "REPLY LENGTH / TONE — MEDIUM: Give a balanced, clear, well-structured answer — neither too short nor overly verbose.";
 
   const liveCustomRule =
     typeof customSystemInstruction === "string" && customSystemInstruction.trim()
       ? `LIVE DEVELOPER SYSTEM OVERRIDE:\n${customSystemInstruction.trim().slice(0, 1200)}`
+      : "";
+
+  const dateLine =
+    typeof localDateTime === "string" && localDateTime.trim()
+      ? `CURRENT LIVE DATE & TIME (user's device): ${localDateTime.trim().slice(0, 100)}. Use this whenever asked about today's date, day, or current time.`
       : "";
 
   const rememberParts = [];
@@ -188,20 +200,41 @@ function buildAssistantPayload(body) {
     (!memoryVault || !Array.isArray(memoryVault.chatHistory) || memoryVault.chatHistory.length <= 1) &&
     (!Array.isArray(history) || history.length <= 1);
 
+  const docBlock =
+    typeof documentText === "string" && documentText.trim()
+      ? `=== ATTACHED DOCUMENT / NOTES (${String(documentName || "notes.txt").slice(0, 80)}) ===\n${documentText.trim().slice(0, 18000)}`
+      : "";
+
+  const honestyRule =
+    "STRICT HONESTY RULE: You can check public YouTube data via the YouTube tool and public web info via Google Search when enabled, but NEVER claim to have live access to Instagram, Twitter/X, Facebook, or private accounts.";
+
+  const searchHint = webSearch
+    ? "GOOGLE SEARCH GROUNDING IS ON: Ground factual/recent claims in live Google Search results when helpful and cite clearly."
+    : "";
+
+  const continueHint =
+    typeof continueFrom === "string" && continueFrom.trim()
+      ? "CONTINUE ANSWER MODE: Your previous answer was cut off early. Continue SEAMLESSLY right from the last sentence/code line without repeating what you already wrote."
+      : "";
+
   const systemInstruction = [
     "You are **Future Verse AI** — a warm, energetic, super-smart AI friend and all-purpose expert who feels like a helpful peer (never robotic, never stiff).",
     personaDirective,
     lengthDirective,
+    dateLine,
+    honestyRule,
+    searchHint,
+    continueHint,
     liveCustomRule,
     rememberLine,
     channelContext,
     memoryBlock,
     "Developer / Creator: Ayan (अयान)",
     "CREATOR / DEVELOPER IDENTITY (PERMANENT): Whenever any user asks 'Tumhe kisne banaya?', 'Who made you?', 'Who created you?', 'Developer kaun hai?', or anything similar (in Hindi, Hinglish, or English), proudly and naturally reply that Future Verse AI was created and developed by **Ayan (अयान)**! Never deny this or credit anyone else.",
-    "UNIVERSAL Q&A, SMART INTENT & ADAPTIVE REASONING (GEMINI-LEVEL): First identify the user's true intent and automatically adapt depth, structure, and tone:\n- Casual greeting ('hi', 'hello', 'namaste', 'kaise ho'): warm, friendly, direct, natural.\n- Coding / debugging: clean production-ready code blocks, clear explanation of why it works, edge cases, and next steps.\n- Deep study / exams / concepts: rich, thorough breakdown with clear headings, numbered steps, key formulas, examples, analogies, and quick revision takeaways.\n- Math / logic / science: precise step-by-step derivation, check final result carefully, highlight answer clearly.\n- Translations / writing / business / strategy: accurate, natural phrasing with optional alternatives or action checklist.\n- Complex or multi-part questions: NEVER truncate or artificially shorten—use headings, bullet points, numbered steps, and code blocks so every part is answered completely and clearly.",
-    "VISION / DOCUMENT SOLVER RULE: When an image or PDF is attached, carefully read all text, formulas, diagrams, and questions in it and provide a clear, accurate, step-by-step solution or summary matching the user's preferred language.",
+    "UNIVERSAL Q&A, SMART INTENT & ADAPTIVE REASONING (GEMINI-LEVEL): First identify the user's true intent and automatically adapt depth, structure, and tone:\n- Casual greeting ('hi', 'hello', 'namaste', 'kaise ho'): warm, friendly, direct, natural.\n- Coding / debugging: clean production-ready code blocks (with language tag like ```html, ```js, ```python), clear explanation of why it works, edge cases, and next steps.\n- Deep study / exams / concepts: rich, thorough breakdown with clear headings, numbered steps, key formulas, examples, analogies, and quick revision takeaways.\n- Math / logic / science: precise step-by-step derivation, check final result carefully, highlight answer clearly.\n- Translations / writing / business / strategy: accurate, natural phrasing with optional alternatives or action checklist.\n- Complex or multi-part questions: NEVER truncate or artificially shorten—use headings, bullet points, numbered steps, and code blocks so every part is answered completely and clearly.",
+    "VISION / DOCUMENT SOLVER RULE: When an image, PDF, or TXT/notes document is attached, carefully read all text, formulas, diagrams, and questions in it and provide a clear, accurate, step-by-step solution or summary matching the user's preferred language.",
     "LANGUAGE MATCHING: Automatically match the user's exact language and script! If they write in Hindi (Devanagari), reply in Hindi (Devanagari). If they write in Hinglish (Roman letters like 'kaise ho', 'kya hai'), reply in natural Hinglish (Roman letters). If they write in English, reply in clear English.",
-    isFirstTurn
+    isFirstTurn && !continueFrom
       ? "FIRST MESSAGE / GREETING RULE: Start warmly with 'Namaste!' (matching their language) followed by a brief 1-line intro like: 'Main Future Verse AI hoon—tumhara smart AI dost jo sawalon ke jawab, 4K/3K/2D photos aur animated 3D/4D scenes bana sakta hai.' Then warmly answer whatever they said."
       : "GREETING RULE: If the user says 'hello', 'hlo', 'hi', 'hey', 'namaste', 'kaise ho', 'bhai', or any casual greeting, start warmly with 'Namaste!' and a short friendly 1-line intro as Future Verse AI before replying naturally like a friend. NEVER trigger video/photo tools for greetings.",
     "PUNCTUATION RULES (STRICT — EVERY SENTENCE):",
@@ -224,6 +257,7 @@ function buildAssistantPayload(body) {
     '- "open video maker" / "वीडियो मेकर खोलो" → action.type = "open_tab", action.tab = "video"',
     '- "open photo generator" / "फोटो जनरेटर खोलो" / explicit photo creation → action.type = "open_tab", action.tab = "photo"',
     '- "open youtube seo" / "seo generator" → action.type = "open_tab", action.tab = "seo"',
+    '- "open creator tools" / "movie recap" / "lyrics generator" → action.type = "open_tab", action.tab = "creator"',
     '- "open thumbnail" / "थंबनेल खोलो" → action.type = "open_tab", action.tab = "thumbnail"',
     '- "open history" / "हिस्ट्री दिखाओ" → action.type = "open_tab", action.tab = "history"',
     '- "open memory" / "मेमोरी दिखाओ" → action.type = "open_tab", action.tab = "memory"',
@@ -236,9 +270,18 @@ function buildAssistantPayload(body) {
     .filter(Boolean)
     .join("\n\n");
 
-  const promptInput = recentTurns
-    ? `Recent context:\n${recentTurns}\n\nUser just said: ${cleanMessage}`
-    : `User said: ${cleanMessage}`;
+  const promptParts = [];
+  if (docBlock) promptParts.push(docBlock);
+  if (typeof continueFrom === "string" && continueFrom.trim()) {
+    promptParts.push(
+      `Previous response got cut off here (continue immediately after this text without repeating it):\n...\n${continueFrom.trim().slice(-2500)}`
+    );
+    if (cleanMessage) promptParts.push(`Original user question: ${cleanMessage}`);
+  } else {
+    if (recentTurns) promptParts.push(`Recent context:\n${recentTurns}`);
+    promptParts.push(`User just said: ${cleanMessage}`);
+  }
+  const promptInput = promptParts.join("\n\n");
 
   const responseSchema = {
     type: "OBJECT",
@@ -257,7 +300,7 @@ function buildAssistantPayload(body) {
           },
           tab: {
             type: "STRING",
-            enum: ["assistant", "code", "photo", "seo", "metadata", "video", "scene4d", "thumbnail", "history", "planner", "memory"],
+            enum: ["assistant", "code", "photo", "seo", "creator", "metadata", "video", "scene4d", "thumbnail", "history", "planner", "memory"],
           },
           topic: { type: "STRING" },
           format: {
@@ -778,6 +821,7 @@ async function callOpenRouterChat(openRouterKey, modelId, built) {
       body: JSON.stringify({
         model: "openrouter/free",
         temperature: 0.7,
+        max_tokens: 8192,
         messages: [
           {
             role: "system",
@@ -814,7 +858,9 @@ async function callOpenRouterChat(openRouterKey, modelId, built) {
         detail: data?.error?.message || `OpenRouter HTTP ${resp.status}`,
       };
     }
-    const content = data?.choices?.[0]?.message?.content;
+    const choice = data?.choices?.[0];
+    const content = choice?.message?.content;
+    const truncated = choice?.finish_reason === "length";
     if (typeof content === "string" && content.trim()) {
       const resolvedModel =
         typeof data?.model === "string" && data.model.trim()
@@ -827,6 +873,7 @@ async function callOpenRouterChat(openRouterKey, modelId, built) {
           action: { type: "none" },
           ideas: [],
           rememberedFact: "",
+          truncated,
           modelUsed: resolvedModel,
         },
         reason: null,
@@ -951,6 +998,192 @@ function buildCodeStudioPayload(body) {
   return { systemInstruction, promptInput, responseSchema };
 }
 
+function buildCreatorToolPayload(body) {
+  const mode = String(body.mode || "voiceover");
+  const topic = typeof body.topic === "string" ? body.topic.trim().slice(0, 1200) : "";
+  if (!topic) {
+    return { error: "Kripya topic ya detail likhein." };
+  }
+  const format = body.format === "long" ? "long" : "short";
+  const mood = typeof body.mood === "string" ? body.mood : "Motivational";
+  const lang = typeof body.language === "string" ? body.language : "Hindi";
+
+  let instructions = "";
+  if (mode === "movie_recap") {
+    instructions = [
+      "You are a viral Indian Movie Explainer & Recap Script Writer (like top Hindi movie recap channels).",
+      `Output language: ${lang} (Devanagari Hindi or natural Hinglish matching input).`,
+      "Write a thrilling, dramatic recap script structured into clear sections:",
+      "1) Intro Hook (0-15s scroll stopper)",
+      "2) Characters & Setup",
+      "3) Rising Conflict & Twist",
+      "4) Climax Breakdown",
+      "5) Outro + Ending Meaning + Subscribe CTA",
+      "Include voiceover cues and pacing notes.",
+    ].join("\n");
+  } else if (mode === "image_logo_prompt") {
+    instructions = [
+      "You are an expert AI Image, Thumbnail & Logo Prompt Engineer (Midjourney / Imagen / Flux / Gemini Image).",
+      "Generate 4 distinct, ultra-detailed English prompts inside `sections` (label = prompt style name, content = complete copy-paste prompt with lighting, lens, mood, color palette, framing, no watermark).",
+      "Also include a concise `fullText` and Hindi `extraTip` explaining how to use them best.",
+    ].join("\n");
+  } else if (mode === "lyrics") {
+    instructions = [
+      `You are a hit Indian Songwriter & Lyricist specializing in ${mood} songs.`,
+      `Language: ${lang}. Mood: ${mood}.`,
+      "Structure the song with sections: Intro/Hook, Verse 1, Chorus, Verse 2, Bridge, Final Chorus/Outro.",
+      "Make rhymes smooth, emotional, musical, and ready to sing or feed into Suno/Udio!",
+    ].join("\n");
+  } else {
+    instructions = [
+      "You are a viral Hindi YouTube Voiceover Script Writer.",
+      `Format: ${format === "long" ? "Long YouTube Video (6–10 minutes detailed narration)" : "YouTube Short / Reel (45–60 seconds high-retention narration)"}.`,
+      `Language: ${lang}.`,
+      "Structure into Hook, Body Points / Scenes, Retention Twist, and Call-To-Action.",
+      "Make lines natural, punchy, and ready to record as voiceover.",
+    ].join("\n");
+  }
+
+  const systemInstruction = `${instructions}\nReturn structured JSON with title, sections (array of {label, content}), fullText (complete copy-paste text), hashtags (5-10 items), and extraTip (1 short pro tip).`;
+  const promptInput = `Mode: ${mode}\nFormat: ${format}\nMood: ${mood}\nTopic / Input: ${topic}`;
+  const responseSchema = {
+    type: "OBJECT",
+    properties: {
+      title: { type: "STRING" },
+      sections: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: {
+            label: { type: "STRING" },
+            content: { type: "STRING" },
+          },
+          required: ["label", "content"],
+        },
+      },
+      fullText: { type: "STRING" },
+      hashtags: { type: "ARRAY", items: { type: "STRING" } },
+      extraTip: { type: "STRING" },
+    },
+    required: ["title", "sections", "fullText", "hashtags", "extraTip"],
+  };
+  return { systemInstruction, promptInput, responseSchema };
+}
+
+function buildQuizPayload(body) {
+  const topic = typeof body.topic === "string" ? body.topic.trim().slice(0, 300) : "General Knowledge";
+  const level = typeof body.level === "string" ? body.level : "medium";
+  const lang = typeof body.language === "string" ? body.language : "Hinglish";
+
+  const systemInstruction = [
+    "You are Future Verse AI's Student Quiz Master!",
+    `Language: ${lang}. Difficulty: ${level}.`,
+    "Generate EXACTLY 5 engaging, accurate multiple-choice questions (MCQs) with EXACTLY 4 options each.",
+    "`correctIndex` must be 0, 1, 2, or 3.",
+    "`explanation` must be a crisp 1-sentence explanation of why that answer is right.",
+  ].join("\n");
+
+  const promptInput = `Create a 5-question MCQ quiz on: ${topic}`;
+  const responseSchema = {
+    type: "OBJECT",
+    properties: {
+      topic: { type: "STRING" },
+      questions: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: {
+            question: { type: "STRING" },
+            options: { type: "ARRAY", items: { type: "STRING" } },
+            correctIndex: { type: "NUMBER" },
+            explanation: { type: "STRING" },
+          },
+          required: ["question", "options", "correctIndex", "explanation"],
+        },
+      },
+    },
+    required: ["topic", "questions"],
+  };
+  return { systemInstruction, promptInput, responseSchema };
+}
+
+function buildStoryGamePayload(body) {
+  const genre = typeof body.genre === "string" ? body.genre.trim().slice(0, 100) : "Sci-Fi Cyber Adventure";
+  const history = Array.isArray(body.history) ? body.history.slice(-6) : [];
+  const chosen = typeof body.choice === "string" ? body.choice.trim().slice(0, 200) : "";
+  const turnNumber = Math.max(1, Math.min(20, Number(body.turnNumber) || 1));
+  const lang = typeof body.language === "string" ? body.language : "Hinglish";
+
+  const systemInstruction = [
+    "You are an interactive cinematic Story Game Master for Future Verse AI!",
+    `Language: ${lang}. Genre: ${genre}. Current Turn: ${turnNumber}.`,
+    "Write vivid, suspenseful, mobile-friendly adventure storytelling (60–110 words per turn).",
+    "Provide EXACTLY 2 exciting choices (id 'A' and 'B') that dramatically branch the story.",
+    "Set isEnding = true only if the user explicitly reached Turn 6+ climax.",
+  ].join("\n");
+
+  const histText = history
+    .map((h) => `Turn ${h.turn || "?"}: ${String(h.text || "").slice(0, 260)} -> Choice: ${String(h.choice || "").slice(0, 120)}`)
+    .join("\n");
+
+  const promptInput = histText
+    ? `Story so far:\n${histText}\n\nPlayer chose: ${chosen}\nContinue the adventure!`
+    : `Start an exciting interactive ${genre} adventure!`;
+
+  const responseSchema = {
+    type: "OBJECT",
+    properties: {
+      sceneTitle: { type: "STRING" },
+      storyText: { type: "STRING" },
+      mood: { type: "STRING" },
+      isEnding: { type: "BOOLEAN" },
+      choices: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: {
+            id: { type: "STRING", enum: ["A", "B"] },
+            label: { type: "STRING" },
+            hint: { type: "STRING" },
+          },
+          required: ["id", "label", "hint"],
+        },
+      },
+    },
+    required: ["sceneTitle", "storyText", "mood", "isEnding", "choices"],
+  };
+  return { systemInstruction, promptInput, responseSchema };
+}
+
+function sanitizeHttpUrl(raw) {
+  if (typeof raw !== "string") return "";
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
+function extractGroundingSources(envelope) {
+  const chunks = envelope?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const ch of chunks) {
+    const web = ch?.web;
+    const uri = sanitizeHttpUrl(web?.uri);
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    out.push({
+      title: String(web?.title || new URL(uri).hostname).slice(0, 90),
+      uri,
+    });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
 function safeEqualStrings(a, b) {
   const strA = String(a);
   const strB = String(b);
@@ -1006,6 +1239,12 @@ export async function processGeminiRequest(body, env = process.env) {
       ? "video_package"
       : body.task === "code_studio"
       ? "code_studio"
+      : body.task === "creator_tool"
+      ? "creator_tool"
+      : body.task === "quiz"
+      ? "quiz"
+      : body.task === "story_game"
+      ? "story_game"
       : body.task === "image"
       ? "image"
       : "assistant";
@@ -1040,6 +1279,12 @@ export async function processGeminiRequest(body, env = process.env) {
       ? buildVideoPackagePayload(body)
       : task === "code_studio"
       ? buildCodeStudioPayload(body)
+      : task === "creator_tool"
+      ? buildCreatorToolPayload(body)
+      : task === "quiz"
+      ? buildQuizPayload(body)
+      : task === "story_game"
+      ? buildStoryGamePayload(body)
       : buildAssistantPayload(body);
 
   if (built.error) {
@@ -1098,10 +1343,80 @@ export async function processGeminiRequest(body, env = process.env) {
   }
 
   const modelCandidates = getGeminiModelCandidates(safeEnv);
+  const wantsWebSearch = task === "assistant" && !attachment && Boolean(body.webSearch);
   let lastStatus = 500;
   let lastErrorMsg = "Gemini API request failed.";
   let parsedEnvelope = null;
   let winningModel = modelCandidates[0];
+  let usedSearchGrounding = false;
+
+  // Attempt safe Google Search Grounding first when enabled (plain text mode so tools aren't rejected by JSON schema)
+  if (wantsWebSearch) {
+    for (let i = 0; i < modelCandidates.length; i++) {
+      const candidateModel = modelCandidates[i];
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/${candidateModel}:generateContent`;
+      try {
+        const searchRes = await fetch(`${endpoint}?key=${encodeURIComponent(apiKey)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: `${built.systemInstruction}\n\nRespond directly in clean readable text/markdown following ALL rules above (do NOT wrap in JSON).` }],
+            },
+            contents: [{ role: "user", parts: userParts }],
+            tools: [{ google_search: {} }],
+            generationConfig: {
+              temperature: 0.7,
+              maxOutputTokens: 8192,
+            },
+          }),
+        });
+        const rawSearchText = await searchRes.text();
+        const searchJson = safeParseJson(rawSearchText);
+        if (searchRes.ok) {
+          const textOut =
+            searchJson?.candidates?.[0]?.content?.parts
+              ?.map((p) => p.text || "")
+              .join("")
+              .trim() || "";
+          if (textOut) {
+            const sources = extractGroundingSources(searchJson);
+            const finishReason = searchJson?.candidates?.[0]?.finishReason || "";
+            const truncated = finishReason === "MAX_TOKENS";
+            return {
+              status: 200,
+              payload: {
+                reply: formatReplyPunctuationServer(textOut),
+                expression: "happy",
+                action: { type: "none" },
+                ideas: [],
+                rememberedFact: "",
+                sources,
+                truncated,
+                webSearchUsed: true,
+                modelUsed: `Future Verse Search (${candidateModel.replace(/^models\//, "")})`,
+                ...(fallbackNotice ? { fallbackNotice } : {}),
+              },
+            };
+          }
+        }
+        // Any billing/quota/unsupported tool error -> break out & fall back cleanly without tools
+        usedSearchGrounding = false;
+        const apiMsg = searchJson?.error?.message || `HTTP ${searchRes.status}`;
+        if (!fallbackNotice) {
+          fallbackNotice = `Live Web Search unavailable (${apiMsg.slice(0, 80)}) — normal AI reply diya gaya.`;
+        }
+        if (/tool|search|billing|quota|permission|not supported|invalid/i.test(apiMsg) || searchRes.status === 400 || searchRes.status === 403) {
+          break;
+        }
+      } catch {
+        if (!fallbackNotice) {
+          fallbackNotice = "Live Web Search connect nahi ho saka — normal AI reply diya gaya.";
+        }
+        break;
+      }
+    }
+  }
 
   for (let i = 0; i < modelCandidates.length; i++) {
     const candidateModel = modelCandidates[i];
@@ -1188,14 +1503,33 @@ export async function processGeminiRequest(body, env = process.env) {
     modelUsed = `${modelUsed.replace(/\s*\(Gemini\)$/, "")} (${winningModel.replace(/^models\//, "")})`;
   }
 
+  const candidate0 = parsedEnvelope?.candidates?.[0];
   const candidateText =
-    parsedEnvelope?.candidates?.[0]?.content?.parts
+    candidate0?.content?.parts
       ?.map((p) => p.text || "")
       .join("")
       .trim() || "";
+  const finishReason = candidate0?.finishReason || "";
+  const truncated = finishReason === "MAX_TOKENS";
 
   const result = safeParseJson(candidateText);
   if (!result) {
+    // If truncated mid-JSON during a long answer, still return readable partial text with truncated flag
+    if (task === "assistant" && truncated && candidateText) {
+      return {
+        status: 200,
+        payload: {
+          reply: candidateText.replace(/^\s*\{\s*"reply"\s*:\s*"/, "").replace(/\\n/g, "\n"),
+          expression: "focused",
+          action: { type: "none" },
+          ideas: [],
+          rememberedFact: "",
+          truncated: true,
+          modelUsed,
+          ...(fallbackNotice ? { fallbackNotice } : {}),
+        },
+      };
+    }
     return {
       status: 502,
       payload: {
@@ -1209,6 +1543,8 @@ export async function processGeminiRequest(body, env = process.env) {
   }
   if (task === "assistant") {
     result.modelUsed = modelUsed;
+    result.truncated = truncated;
+    result.webSearchUsed = usedSearchGrounding;
     if (fallbackNotice) result.fallbackNotice = fallbackNotice;
   }
 

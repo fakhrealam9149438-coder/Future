@@ -80,6 +80,7 @@ export async function handler(event) {
       body: JSON.stringify({
         model: "openrouter/free",
         temperature: typeof body?.temperature === "number" ? body.temperature : 0.7,
+        max_tokens: 8192,
         messages,
       }),
       signal: controller.signal,
@@ -103,12 +104,15 @@ export async function handler(event) {
       };
     }
 
-    const content = parsed?.choices?.[0]?.message?.content?.trim() || "";
+    const choice = parsed?.choices?.[0];
+    const content = choice?.message?.content?.trim() || "";
+    const truncated = choice?.finish_reason === "length";
     return {
       statusCode: 200,
       headers: JSON_HEADERS,
       body: JSON.stringify({
         reply: content,
+        truncated,
         modelUsed: parsed?.model ? `OpenRouter Auto Free · ${parsed.model}` : "OpenRouter Auto Free",
       }),
     };

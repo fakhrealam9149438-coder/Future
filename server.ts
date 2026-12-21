@@ -4,6 +4,9 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import { processYouTubeRequest } from "./api/youtube.js";
+import { processVideoRequest } from "./api/video.js";
+import { processGeminiRequest } from "./api/gemini.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -164,14 +167,20 @@ async function handleAssistantTask(ai: GoogleGenAI | null, body: Record<string, 
     memoryVault,
     persona,
     replyLength,
+    tone,
+    localDateTime,
+    continueFrom,
+    documentText,
+    documentName,
     customSystemInstruction,
     rememberMe,
+    webSearch,
   } = body;
-  if (typeof message !== "string" || !message.trim()) {
+  if ((typeof message !== "string" || !message.trim()) && !continueFrom) {
     return { status: 400, payload: { error: "कृपया कोई संदेश या प्रश्न लिखें।" } };
   }
 
-  const cleanMessage = message.trim().slice(0, 1500);
+  const cleanMessage = typeof message === "string" ? message.trim().slice(0, 4000) : "";
   const lang = typeof language === "string" ? language : "Hindi";
   const channelContext = channelName
     ? `क्रिएटर का चैनल: "${String(channelName).slice(0, 80)}" (विषय: ${String(niche || "YouTube Creator").slice(0, 80)})।`
@@ -189,11 +198,30 @@ async function handleAssistantTask(ai: GoogleGenAI | null, body: Record<string, 
   };
   const personaDirective = personaMap[String(persona || "default")] || "";
 
+  const effectiveLength = tone || replyLength || "medium";
   const lengthDirective =
-    replyLength === "short"
-      ? "REPLY LENGTH MODE — SHORT & CRISP: Keep the answer very concise, direct, and scannable (2 to 5 crisp sentences or short bullets max)."
-      : replyLength === "detailed"
-      ? "REPLY LENGTH MODE — DEEP DETAILED: Provide a thorough, comprehensive, well-structured answer with clear headings, examples, step-by-step points, and practical takeaways."
+    effectiveLength === "short"
+      ? "REPLY LENGTH / TONE — SHORT (1-LINE / CRISP): Give a super crisp, direct answer (1 to 3 short sentences max, zero fluff)."
+      : effectiveLength === "detailed"
+      ? "REPLY LENGTH / TONE — DETAILED (PRO LEVEL): Provide a thorough, comprehensive, pro-level answer with clear headings, examples, step-by-step breakdown, and practical takeaways."
+      : "REPLY LENGTH / TONE — MEDIUM: Give a balanced, clear, well-structured answer — neither too short nor overly verbose.";
+
+  const dateLine =
+    typeof localDateTime === "string" && localDateTime.trim()
+      ? `CURRENT LIVE DATE & TIME (user's device): ${localDateTime.trim().slice(0, 100)}. Use this whenever asked about today's date, day, or current time.`
+      : "";
+
+  const honestyRule =
+    "STRICT HONESTY RULE: You can check public YouTube data via the YouTube tool and public web info via Google Search when enabled, but NEVER claim to have live access to Instagram, Twitter/X, Facebook, or private accounts.";
+
+  const docBlock =
+    typeof documentText === "string" && documentText.trim()
+      ? `=== ATTACHED DOCUMENT / NOTES (${String(documentName || "notes.txt").slice(0, 80)}) ===\n${documentText.trim().slice(0, 18000)}`
+      : "";
+
+  const continueHint =
+    typeof continueFrom === "string" && continueFrom.trim()
+      ? "CONTINUE ANSWER MODE: Your previous answer was cut off early. Continue SEAMLESSLY right from the last sentence/code line without repeating what you already wrote."
       : "";
 
   const liveCustomRule =
@@ -249,6 +277,9 @@ async function handleAssistantTask(ai: GoogleGenAI | null, body: Record<string, 
     "You are **Future Verse AI** — a warm, energetic, super-smart AI friend and all-purpose expert who feels like a helpful peer (never robotic, never stiff).",
     personaDirective,
     lengthDirective,
+    dateLine,
+    honestyRule,
+    continueHint,
     liveCustomRule,
     rememberLine,
     channelContext,
@@ -294,11 +325,21 @@ async function handleAssistantTask(ai: GoogleGenAI | null, body: Record<string, 
     .filter(Boolean)
     .join("\n\n");
 
-  const promptInput = recentTurns
-    ? `Recent context:\n${recentTurns}\n\nUser just said: ${cleanMessage}`
-    : `User said: ${cleanMessage}`;
+  const promptParts: string[] = [];
+  if (docBlock) promptParts.push(docBlock);
+  if (typeof continueFrom === "string" && continueFrom.trim()) {
+    promptParts.push(
+      `Previous response got cut off here (continue immediately after this text without repeating it):\n...\n${continueFrom.trim().slice(-2500)}`
+    );
+    if (cleanMessage) promptParts.push(`Original user question: ${cleanMessage}`);
+  } else {
+    if (recentTurns) promptParts.push(`Recent context:\n${recentTurns}`);
+    promptParts.push(`User just said: ${cleanMessage}`);
+  }
+  const promptInput = promptParts.join("\n\n");
 
   const requestedModelId = typeof body.modelId === "string" ? body.modelId : "gemini";
+  const wantsWebSearch = !attachment && Boolean(webSearch) && requestedModelId !== "openrouter/free";
   let fallbackNotice = "";
   let modelUsed = attachment ? "Future Verse Vision (Gemini)" : "Future Verse Smart (Gemini)";
 
@@ -319,6 +360,7 @@ async function handleAssistantTask(ai: GoogleGenAI | null, body: Record<string, 
           body: JSON.stringify({
             model: "openrouter/free",
             temperature: 0.7,
+            max_tokens: 8192,
             messages: [
               {
                 role: "system",
@@ -330,7 +372,7 @@ async function handleAssistantTask(ai: GoogleGenAI | null, body: Record<string, 
           signal: controller.signal,
         });
         const rawOr = await resp.text();
-        let json: { model?: string; error?: { message?: string }; choices?: Array<{ message?: { content?: string } }> } | null = null;
+        let json: { model?: string; error?: { message?: string }; choices?: Array<{ finish_reason?: string; message?: { content?: string } }> } | null = null;
         try {
           json = JSON.parse(rawOr);
         } catch {
@@ -355,6 +397,7 @@ async function handleAssistantTask(ai: GoogleGenAI | null, body: Record<string, 
                 action: { type: "none" },
                 ideas: [],
                 rememberedFact: "",
+                truncated: json?.choices?.[0]?.finish_reason === "length",
                 modelUsed: resolvedModel,
               },
             };
@@ -382,6 +425,11 @@ async function handleAssistantTask(ai: GoogleGenAI | null, body: Record<string, 
         error: `GEMINI_API_KEY is missing in server environment variables${fallbackNotice ? ` (${fallbackNotice})` : ""}.`,
       },
     };
+  }
+
+  if (wantsWebSearch) {
+    // Delegate webSearch grounding cleanly to shared api/gemini.js helper (includes safe retry without tools)
+    return processGeminiRequest(body, process.env);
   }
 
   let interaction: { output_text?: string };
@@ -1311,9 +1359,26 @@ app.post("/api/gemini", async (req, res) => {
       ? "video_package"
       : body.task === "code_studio"
       ? "code_studio"
+      : body.task === "creator_tool"
+      ? "creator_tool"
+      : body.task === "quiz"
+      ? "quiz"
+      : body.task === "story_game"
+      ? "story_game"
       : body.task === "image"
       ? "image"
       : "assistant";
+
+  if (task === "creator_tool" || task === "quiz" || task === "story_game") {
+    try {
+      const out = await processGeminiRequest(body, process.env);
+      res.status(out.status).json(out.payload);
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+    return;
+  }
 
   if (!ai && task !== "assistant") {
     res.status(503).json({
@@ -1343,6 +1408,86 @@ app.post("/api/gemini", async (req, res) => {
   } catch (err) {
     const formatted = formatGeminiError(err);
     res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+// Direct OpenRouter route for Battle Mode (mirrors netlify/functions/openrouter.js)
+app.post("/api/openrouter", async (req, res) => {
+  const openRouterKey = (process.env.OPENROUTER_API_KEY || "").trim();
+  if (!openRouterKey || openRouterKey === "MY_OPENROUTER_API_KEY") {
+    res.status(503).json({ error: "OPENROUTER_API_KEY is missing in server environment variables." });
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const messages = Array.isArray(body.messages)
+    ? body.messages
+    : typeof body.prompt === "string" && body.prompt.trim()
+    ? [{ role: "user", content: body.prompt.trim() }]
+    : typeof body.message === "string" && body.message.trim()
+    ? [{ role: "user", content: body.message.trim() }]
+    : null;
+  if (!messages) {
+    res.status(400).json({ error: "Please provide messages, prompt, or message." });
+    return;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 18000);
+  try {
+    const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${openRouterKey}`,
+        "HTTP-Referer": "https://future-verse-ai.local",
+        "X-Title": "Future Verse AI",
+      },
+      body: JSON.stringify({
+        model: "openrouter/free",
+        temperature: typeof body.temperature === "number" ? body.temperature : 0.7,
+        max_tokens: 8192,
+        messages,
+      }),
+      signal: controller.signal,
+    });
+    const parsed = (await resp.json().catch(() => null)) as {
+      model?: string;
+      error?: { message?: string };
+      choices?: Array<{ finish_reason?: string; message?: { content?: string } }>;
+    } | null;
+    if (!resp.ok) {
+      res.status(resp.status || 502).json({ error: parsed?.error?.message || `OpenRouter HTTP ${resp.status}` });
+      return;
+    }
+    const choice = parsed?.choices?.[0];
+    res.json({
+      reply: choice?.message?.content?.trim() || "",
+      truncated: choice?.finish_reason === "length",
+      modelUsed: parsed?.model ? `OpenRouter Auto Free · ${parsed.model}` : "OpenRouter Auto Free",
+    });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "OpenRouter request failed." });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+// YouTube Data API v3 live checker (mirrors netlify/functions/youtube.js)
+app.post("/api/youtube", async (req, res) => {
+  try {
+    const out = await processYouTubeRequest(req.body ?? {}, process.env);
+    res.status(out.status).json(out.payload);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "YouTube checker error." });
+  }
+});
+
+// Veo API + Pro 3D Storyboard director (mirrors netlify/functions/video.js)
+app.post("/api/video", async (req, res) => {
+  try {
+    const out = await processVideoRequest(req.body ?? {}, process.env);
+    res.status(out.status).json(out.payload);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Video studio error." });
   }
 });
 

@@ -1,5 +1,42 @@
-import { StudioLanguage, StudioSettings, VoiceGender } from "../types/studio";
+import { StudioLanguage, StudioSettings, VoiceEffectId, VoiceGender } from "../types/studio";
 import { stripEmojisForSpeech } from "./subtitleUtils";
+
+const VOICE_EFFECT_KEY = "fv_voice_effect_v1";
+
+export const VOICE_EFFECT_PRESETS: Array<{
+  id: VoiceEffectId;
+  label: string;
+  pitchDelta: number;
+  rateMult: number;
+  volumeMult: number;
+  description: string;
+}> = [
+  { id: "normal", label: "Normal", pitchDelta: 0, rateMult: 1, volumeMult: 1, description: "Natural clean voice" },
+  { id: "robot", label: "Robot", pitchDelta: -0.22, rateMult: 0.94, volumeMult: 0.95, description: "Crisp synthetic tone" },
+  { id: "studio", label: "Studio Mic", pitchDelta: -0.06, rateMult: 0.96, volumeMult: 1, description: "Warm broadcast delivery" },
+  { id: "radio", label: "Radio", pitchDelta: 0.08, rateMult: 1.08, volumeMult: 0.92, description: "Bright energetic pacing" },
+  { id: "deep-bass", label: "Deep Bass", pitchDelta: -0.32, rateMult: 0.88, volumeMult: 1, description: "Heavy trailer narrator" },
+];
+
+export function loadVoiceEffect(): VoiceEffectId {
+  try {
+    const val = localStorage.getItem(VOICE_EFFECT_KEY);
+    if (val && VOICE_EFFECT_PRESETS.some((p) => p.id === val)) {
+      return val as VoiceEffectId;
+    }
+  } catch {
+    // ignore
+  }
+  return "normal";
+}
+
+export function saveVoiceEffect(effect: VoiceEffectId): void {
+  try {
+    localStorage.setItem(VOICE_EFFECT_KEY, effect);
+  } catch {
+    // ignore
+  }
+}
 
 const MALE_VOICE_KEYWORDS = [
   "madhur",
@@ -242,7 +279,8 @@ export function resolveVoicePlaybackConfig(
   voices: SpeechSynthesisVoice[],
   settings: StudioSettings,
   language: StudioLanguage = settings.language,
-  speedMultiplier = 1
+  speedMultiplier = 1,
+  voiceEffect: VoiceEffectId = loadVoiceEffect()
 ): ResolvedVoicePlayback {
   const gender: VoiceGender = settings.voiceGender || "male";
   const chosen = selectPreferredVoice(voices, settings.voiceName, language, gender);
@@ -252,6 +290,7 @@ export function resolveVoicePlaybackConfig(
   const rawRate = typeof settings.speechRate === "number" ? settings.speechRate : gender === "male" ? 0.92 : 1.0;
   const rawPitch = typeof settings.speechPitch === "number" ? settings.speechPitch : gender === "male" ? 0.65 : 1.05;
   const speed = Number.isFinite(speedMultiplier) && speedMultiplier > 0 ? speedMultiplier : 1;
+  const preset = VOICE_EFFECT_PRESETS.find((p) => p.id === voiceEffect) || VOICE_EFFECT_PRESETS[0];
 
   let baseRate = rawRate;
   let pitch = rawPitch;
@@ -278,13 +317,14 @@ export function resolveVoicePlaybackConfig(
     }
   }
 
-  const rate = Math.max(0.6, Math.min(1.85, Number((baseRate * speed).toFixed(2))));
+  const finalPitch = Math.max(0.45, Math.min(1.5, Number((pitch + preset.pitchDelta).toFixed(2))));
+  const rate = Math.max(0.6, Math.min(1.85, Number((baseRate * speed * preset.rateMult).toFixed(2))));
 
   return {
     voice: chosen,
     lang: chosen?.lang || (language === "English" ? "en-US" : "hi-IN"),
     rate,
-    pitch,
+    pitch: finalPitch,
     hasNativeGenderVoice,
     fallbackTuningActive,
   };
@@ -362,6 +402,7 @@ export function speakWithStudioVoice(params: {
   language?: StudioLanguage;
   volume?: number;
   speedMultiplier?: number;
+  voiceEffect?: VoiceEffectId;
   onStart?: () => void;
   onBoundary?: () => void;
   onEnd?: () => void;
@@ -373,6 +414,7 @@ export function speakWithStudioVoice(params: {
     language = settings.language,
     volume = 1,
     speedMultiplier = 1,
+    voiceEffect = loadVoiceEffect(),
     onStart,
     onBoundary,
     onEnd,
@@ -401,7 +443,8 @@ export function speakWithStudioVoice(params: {
     const voices = await loadVoicesAsync(900);
     if (myToken !== speakToken) return;
 
-    const config = resolveVoicePlaybackConfig(voices, settings, language, speedMultiplier);
+    const config = resolveVoicePlaybackConfig(voices, settings, language, speedMultiplier, voiceEffect);
+    const preset = VOICE_EFFECT_PRESETS.find((p) => p.id === voiceEffect) || VOICE_EFFECT_PRESETS[0];
     const utterance = new SpeechSynthesisUtterance(spokenText);
 
     if (config.voice) {
@@ -419,7 +462,7 @@ export function speakWithStudioVoice(params: {
     utterance.lang = utterance.voice?.lang || config.lang;
     utterance.rate = config.rate;
     utterance.pitch = config.pitch;
-    utterance.volume = Math.max(0, Math.min(1, volume));
+    utterance.volume = Math.max(0, Math.min(1, volume * preset.volumeMult));
 
     utterance.onstart = () => {
       if (myToken !== speakToken) return;

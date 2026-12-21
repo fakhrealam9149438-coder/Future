@@ -6,18 +6,27 @@ import {
   CodeLanguageId,
   CodeStudioResult,
   CompanionMood,
+  CreatorToolMode,
+  CreatorToolResult,
   FaceLockProfile,
+  LyricsMood,
   MemoryVaultData,
   MetadataResult,
   PhotoQuality,
   PhotoStylePreset,
+  QuizQuestion,
   RememberMeProfile,
   ReplyLengthMode,
   Scene4DItem,
   Scene4DSubtitle,
+  SearchSource,
+  StoryTurn,
   StudioLanguage,
+  VeoStoryboard,
   VideoPackage,
+  YouTubeChannelStats,
   YouTubeSeoResult,
+  YouTubeVideoItem,
 } from "../types/studio";
 import { loadMemoryVaultSync } from "./memoryVault";
 
@@ -96,6 +105,9 @@ export interface AssistantDirectReply {
   rememberedFact?: string;
   modelUsed?: string;
   fallbackNotice?: string;
+  truncated?: boolean;
+  sources?: SearchSource[];
+  webSearchUsed?: boolean;
 }
 
 export async function askFutureVerseAssistant(params: {
@@ -109,6 +121,12 @@ export async function askFutureVerseAssistant(params: {
   attachment?: ChatAttachment;
   persona?: ChatPersonaId;
   replyLength?: ReplyLengthMode;
+  tone?: "short" | "medium" | "detailed";
+  webSearch?: boolean;
+  localDateTime?: string;
+  continueFrom?: string;
+  documentText?: string;
+  documentName?: string;
   customSystemInstruction?: string;
   rememberMe?: RememberMeProfile;
 }): Promise<AssistantDirectReply> {
@@ -124,6 +142,12 @@ export async function askFutureVerseAssistant(params: {
     modelId: params.modelId || "gemini",
     persona: params.persona || "default",
     replyLength: params.replyLength || "normal",
+    tone: params.tone,
+    webSearch: params.webSearch,
+    localDateTime: params.localDateTime || new Date().toLocaleString("en-IN", { dateStyle: "full", timeStyle: "short" }),
+    continueFrom: params.continueFrom,
+    documentText: params.documentText,
+    documentName: params.documentName,
     customSystemInstruction: params.customSystemInstruction || "",
     rememberMe: params.rememberMe,
     attachment: params.attachment
@@ -391,4 +415,114 @@ export async function generateCodeStudioDirect(params: {
     code: typeof data.code === "string" ? data.code : "",
     previewable: Boolean(data.previewable ?? (resolvedLang === "html" || resolvedLang === "css" || resolvedLang === "javascript")),
   };
+}
+
+async function callJsonEndpoint<T>(url: string, body: Record<string, unknown>): Promise<T> {
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    throw new Error(`Network Error (${url}): ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const rawText = await resp.text();
+  if (rawText.trimStart().startsWith("<")) {
+    throw new Error(`HTTP ${resp.status}: Backend route ${url} returned HTML instead of JSON.`);
+  }
+  const parsed = safeParseJson<T & { error?: string; setupGuide?: string; missingKey?: boolean }>(rawText);
+  if (!parsed) {
+    throw new Error(`HTTP ${resp.status}: Invalid JSON from ${url}`);
+  }
+  if (!resp.ok) {
+    const err = new Error(parsed.error || `HTTP ${resp.status}`) as Error & {
+      setupGuide?: string;
+      missingKey?: boolean;
+    };
+    err.setupGuide = parsed.setupGuide;
+    err.missingKey = parsed.missingKey;
+    throw err;
+  }
+  return parsed;
+}
+
+export async function callOpenRouterDirect(params: {
+  prompt: string;
+  systemPrompt?: string;
+}): Promise<{ reply: string; modelUsed: string; truncated?: boolean }> {
+  const messages = [];
+  if (params.systemPrompt) {
+    messages.push({ role: "system", content: params.systemPrompt });
+  }
+  messages.push({ role: "user", content: params.prompt });
+  return callJsonEndpoint("/api/openrouter", { messages });
+}
+
+export async function callYouTubeChecker(params: {
+  mode: "channel" | "trending" | "search";
+  query?: string;
+  regionCode?: string;
+}): Promise<{
+  mode: "channel" | "trending" | "search";
+  channel?: YouTubeChannelStats;
+  videos?: YouTubeVideoItem[];
+  regionCode?: string;
+  query?: string;
+}> {
+  return callJsonEndpoint("/api/youtube", params);
+}
+
+export async function generateVeoVideoOrStoryboard(params: {
+  prompt: string;
+  style?: string;
+  aspectRatio?: "16:9" | "9:16";
+  forceStoryboard?: boolean;
+}): Promise<{
+  mode: "video" | "storyboard";
+  videoUrl?: string;
+  modelUsed?: string;
+  veoNotice?: string;
+  aspectRatio?: string;
+  storyboard?: VeoStoryboard;
+}> {
+  return callJsonEndpoint("/api/video", params);
+}
+
+export async function generateCreatorToolContent(params: {
+  mode: CreatorToolMode;
+  topic: string;
+  format?: "short" | "long";
+  mood?: LyricsMood;
+  language?: StudioLanguage;
+}): Promise<CreatorToolResult> {
+  return callServerGemini<CreatorToolResult>({
+    task: "creator_tool",
+    ...params,
+  });
+}
+
+export async function generateQuizQuestions(params: {
+  topic: string;
+  level?: "easy" | "medium" | "hard";
+  language?: StudioLanguage;
+}): Promise<{ topic: string; questions: QuizQuestion[] }> {
+  return callServerGemini<{ topic: string; questions: QuizQuestion[] }>({
+    task: "quiz",
+    ...params,
+  });
+}
+
+export async function generateStoryTurn(params: {
+  genre: string;
+  history: Array<{ turn: number; text: string; choice?: string }>;
+  choice?: string;
+  turnNumber: number;
+  language?: StudioLanguage;
+}): Promise<StoryTurn> {
+  return callServerGemini<StoryTurn>({
+    task: "story_game",
+    ...params,
+  });
 }

@@ -1,5 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  BookOpen,
+  Compass,
+  Globe,
+  Share2,
+  Swords,
   ArrowRight,
   Box,
   Brain,
@@ -45,8 +50,10 @@ import {
   StudioLanguage,
   StudioSettings,
   VideoPackage,
+  VoiceEffectId,
   VoiceGender,
 } from "../types/studio";
+import { incrementUserStat } from "../utils/badgesStore";
 import {
   createNewSession,
   deriveSessionTitle,
@@ -59,19 +66,28 @@ import {
   saveRememberMeProfile,
 } from "../utils/chatSessionsStore";
 import { useLiveDevConfig } from "../utils/devConfigStore";
-import { askFutureVerseAssistant, generateVideoPackageDirect } from "../utils/geminiClient";
+import {
+  askFutureVerseAssistant,
+  callOpenRouterDirect,
+  generateVideoPackageDirect,
+} from "../utils/geminiClient";
 import {
   formatVoiceOptionLabel,
+  loadVoiceEffect,
   resolveVoicePlaybackConfig,
+  saveVoiceEffect,
   sortVoicesForSelector,
   speakWithStudioVoice,
   stopStudioVoice,
+  VOICE_EFFECT_PRESETS,
 } from "../utils/hindiVoice";
 import { extractLocalUserHints } from "../utils/memoryVault";
 import { formatReplyPunctuation } from "../utils/replyFormatter";
+import { generateAndDownloadShareCard } from "../utils/shareCard";
 import { useSpeechToText } from "../utils/speechToText";
 import { useDailyUsage } from "../utils/usageLimits";
 import { detectPhotoIntent, detectVideoIntent } from "../utils/videoIntent";
+import { CodeBlockWithPlayground } from "./CodeBlockWithPlayground";
 import { CompanionFace } from "./CompanionFace";
 import { FutureVerseAvatar } from "./FutureVerseAvatar";
 import { LiveRgbWaveform } from "./LiveRgbWaveform";
@@ -81,6 +97,7 @@ interface VoiceAssistantViewProps {
   memoryVault: MemoryVaultData;
   onUpdateMemoryVault: (updater: (prev: MemoryVaultData) => MemoryVaultData) => void;
   onOpenMemoryVault: () => void;
+  onOpenExtras?: (mode: "quiz" | "story" | "profile" | "whatsnew") => void;
   onChangeLanguage: (lang: StudioLanguage) => void;
   onChangeVoiceName: (voiceName: string) => void;
   onChangeVoiceGender: (gender: VoiceGender) => void;
@@ -188,12 +205,23 @@ const ALLOWED_MIME_TYPES = new Set([
 
 const HANDS_FREE_KEY = "fv_hands_free_voice_v1";
 const SPEECH_SPEED_KEY = "fv_tts_speed_v1";
+const DRAFT_KEY = "fv_chat_draft_v3";
+
+function safeSourceUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : "";
+  } catch {
+    return "";
+  }
+}
 
 export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
   settings,
   memoryVault,
   onUpdateMemoryVault,
   onOpenMemoryVault,
+  onOpenExtras,
   onChangeLanguage,
   onChangeVoiceName,
   onChangeVoiceGender,
@@ -248,7 +276,19 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     }
   });
 
-  const [inputText, setInputText] = useState("");
+  const [inputText, setInputText] = useState<string>(() => {
+    try {
+      return localStorage.getItem(DRAFT_KEY) || "";
+    } catch {
+      return "";
+    }
+  });
+  const [toneLevel, setToneLevel] = useState<0 | 1 | 2>(1); // 0=Short, 1=Medium, 2=Detailed
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  const [battleMode, setBattleMode] = useState(false);
+  const [voiceEffect, setVoiceEffect] = useState<VoiceEffectId>(() => loadVoiceEffect());
+  const [textDoc, setTextDoc] = useState<{ name: string; content: string; sizeBytes: number } | null>(null);
+  const [sharingMsgId, setSharingMsgId] = useState<string | null>(null);
   const [interimTranscript, setInterimTranscript] = useState("");
   const [isListening, setIsListening] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
@@ -321,6 +361,18 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     }
   }, [speechSpeed]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRAFT_KEY, inputText);
+    } catch {
+      // ignore
+    }
+  }, [inputText]);
+
+  useEffect(() => {
+    saveVoiceEffect(voiceEffect);
+  }, [voiceEffect]);
+
   // Hands-free auto-send when inline mic finishes listening
   useEffect(() => {
     if (wasInlineListeningRef.current && !inlineMic.isListening && handsFree) {
@@ -392,6 +444,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       settings,
       language: lang,
       speedMultiplier: speechSpeed,
+      voiceEffect,
       onStart: () => {
         setIsSpeaking(true);
         setSpeakingMsgId(msgId || null);
@@ -516,8 +569,29 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    const isTextDoc =
+      file.type === "text/plain" ||
+      file.type === "text/markdown" ||
+      /\.(txt|md|csv|json|log)$/i.test(file.name);
+
+    if (isTextDoc) {
+      if (file.size > 2 * 1024 * 1024) {
+        setErrorMsg("Notes/TXT file 2MB se chhoti honi chahiye.");
+        return;
+      }
+      setErrorMsg("");
+      const reader = new FileReader();
+      reader.onload = () => {
+        const content = typeof reader.result === "string" ? reader.result : "";
+        setTextDoc({ name: file.name, content: content.slice(0, 18000), sizeBytes: file.size });
+        setAttachment(null);
+      };
+      reader.readAsText(file);
+      return;
+    }
+
     if (!ALLOWED_MIME_TYPES.has(file.type)) {
-      setErrorMsg("Sirf .jpg, .png, .webp ya .pdf file upload karein.");
+      setErrorMsg("Sirf .jpg, .png, .webp, .pdf, .txt ya .md file upload karein.");
       return;
     }
     if (file.size > MAX_ATTACHMENT_BYTES) {
@@ -525,6 +599,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       return;
     }
     setErrorMsg("");
+    setTextDoc(null);
     const reader = new FileReader();
     reader.onload = () => {
       const result = typeof reader.result === "string" ? reader.result : "";
@@ -551,13 +626,16 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
       replyLength?: ReplyLengthMode;
       forceSpeak?: boolean;
       skipUserBubble?: boolean;
+      continueFrom?: string;
     }
   ) => {
     const currentAttachment = opts?.skipUserBubble ? null : attachment;
+    const currentDoc = opts?.skipUserBubble ? null : textDoc;
     const trimmed =
       textToSend.trim() ||
-      (currentAttachment ? "Ise step-by-step solve aur explain karo." : "");
-    if (!trimmed || isThinking) return;
+      (currentAttachment || currentDoc ? "Ise step-by-step solve aur explain karo." : "");
+    if (!trimmed && !opts?.continueFrom) return;
+    if (isThinking) return;
 
     const activeLang = opts?.overrideLang ?? settings.language;
     if (opts?.overrideLang && opts.overrideLang !== settings.language) {
@@ -570,11 +648,17 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
 
     setErrorMsg("");
     setInputText("");
+    try {
+      localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      // ignore
+    }
     baseInputBeforeDictationRef.current = "";
     latestInlineTranscriptRef.current = "";
     setInterimTranscript("");
     if (!opts?.skipUserBubble) {
       setAttachment(null);
+      setTextDoc(null);
     }
     stopSpeaking();
 
@@ -717,6 +801,71 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
         return;
       }
 
+      const toneLabel: "short" | "medium" | "detailed" =
+        opts?.replyLength === "short"
+          ? "short"
+          : opts?.replyLength === "detailed"
+          ? "detailed"
+          : toneLevel === 0
+          ? "short"
+          : toneLevel === 2
+          ? "detailed"
+          : "medium";
+
+      incrementUserStat("totalChats", 1);
+
+      // Battle Mode: send simultaneously to Gemini & OpenRouter Free for side-by-side comparison
+      if (battleMode && !currentAttachment && !opts?.continueFrom) {
+        const [gemRes, orRes] = await Promise.allSettled([
+          askFutureVerseAssistant({
+            message: trimmed,
+            language: activeLang,
+            channelName: rememberMe.channelName || settings.channelName,
+            niche: settings.channelNiche,
+            history: nextHistory.slice(-10).map((m) => ({ role: m.role, text: m.text })),
+            memoryVault: vaultForRequest,
+            modelId: "gemini",
+            persona,
+            tone: toneLabel,
+            webSearch: webSearchEnabled && liveConfig.features.webSearch,
+            documentText: currentDoc?.content,
+            documentName: currentDoc?.name,
+            customSystemInstruction: liveConfig.customSystemInstruction,
+            rememberMe,
+          }),
+          callOpenRouterDirect({
+            prompt: trimmed,
+            systemPrompt: `You are Future Verse AI developed by Ayan. Match the user's language (${activeLang}). Current date/time: ${new Date().toLocaleString("en-IN")}.`,
+          }),
+        ]);
+
+        const geminiText = gemRes.status === "fulfilled" ? gemRes.value.reply : "";
+        const geminiErr = gemRes.status === "rejected" ? (gemRes.reason instanceof Error ? gemRes.reason.message : "Gemini failed") : undefined;
+        const orText = orRes.status === "fulfilled" ? orRes.value.reply : "";
+        const orErr = orRes.status === "rejected" ? (orRes.reason instanceof Error ? orRes.reason.message : "OpenRouter failed") : undefined;
+
+        const botMsg: ChatMessage = {
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          text: geminiText || orText || "Dono models se jawab nahi mila.",
+          timestamp: new Date().toLocaleTimeString("hi-IN", { hour: "2-digit", minute: "2-digit" }),
+          modelBadge: "Battle Mode (Gemini vs OpenRouter)",
+          promptRef: trimmed,
+          sources: gemRes.status === "fulfilled" ? gemRes.value.sources : undefined,
+          battleReply: {
+            gemini: geminiText,
+            geminiModel: gemRes.status === "fulfilled" ? gemRes.value.modelUsed : "Gemini",
+            geminiError: geminiErr,
+            openrouter: orText,
+            openrouterModel: orRes.status === "fulfilled" ? orRes.value.modelUsed : "OpenRouter Free",
+            openrouterError: orErr,
+          },
+        };
+        updateActiveSessionMessages((prev) => [...prev, botMsg]);
+        setMood("excited");
+        return;
+      }
+
       const data = await askFutureVerseAssistant({
         message: trimmed,
         language: activeLang,
@@ -728,6 +877,11 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
         attachment: currentAttachment || undefined,
         persona,
         replyLength: opts?.replyLength || "normal",
+        tone: toneLabel,
+        webSearch: webSearchEnabled && liveConfig.features.webSearch,
+        continueFrom: opts?.continueFrom,
+        documentText: currentDoc?.content,
+        documentName: currentDoc?.name,
         customSystemInstruction: liveConfig.customSystemInstruction,
         rememberMe,
       });
@@ -753,6 +907,9 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
         savedFactNote: remembered || undefined,
         modelBadge: data.modelUsed,
         fallbackNotice: data.fallbackNotice,
+        truncated: Boolean(data.truncated),
+        sources: Array.isArray(data.sources) ? data.sources : undefined,
+        promptRef: trimmed,
       };
 
       updateActiveSessionMessages((prev) => [...prev, botMsg]);
@@ -924,7 +1081,8 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     availableVoices,
     settings,
     settings.language,
-    speechSpeed
+    speechSpeed,
+    voiceEffect
   );
 
   return (
@@ -1116,6 +1274,25 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                 )
               )}
             </select>
+
+            {/* Voice Effect Presets */}
+            <div className="pt-1 flex flex-wrap gap-1">
+              {VOICE_EFFECT_PRESETS.map((eff) => (
+                <button
+                  key={eff.id}
+                  type="button"
+                  onClick={() => setVoiceEffect(eff.id)}
+                  title={eff.description}
+                  className={`px-2 py-1 rounded-md border text-[10px] font-medium cursor-pointer transition-colors ${
+                    voiceEffect === eff.id
+                      ? "bg-violet-500/20 border-violet-400/50 text-violet-200"
+                      : "bg-[#0B0D11] border-white/[0.07] text-[#94A3B8] hover:text-white"
+                  }`}
+                >
+                  {eff.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="pt-4 border-t border-white/[0.07]">
@@ -1348,7 +1525,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
           </form>
         )}
 
-        {/* AI Personas / Moods Selector */}
+        {/* AI Personas / Moods + Interactive Quiz/Story Quick Pills */}
         <div className="px-4 py-2 border-b border-white/[0.06] bg-[#0B0F1A]/60 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           {PERSONA_OPTIONS.map((p) => {
             const Icon = p.icon;
@@ -1369,6 +1546,26 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
               </button>
             );
           })}
+          {onOpenExtras && (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenExtras("quiz")}
+                className="px-2.5 py-1 rounded-lg border border-emerald-400/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <BookOpen className="w-3 h-3" />
+                <span>Quiz Master</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenExtras("story")}
+                className="px-2.5 py-1 rounded-lg border border-violet-400/35 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20 text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Compass className="w-3 h-3" />
+                <span>Story Game</span>
+              </button>
+            </>
+          )}
         </div>
 
         {/* Chat Messages */}
@@ -1453,7 +1650,72 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                         <span className="truncate max-w-[200px]">{msg.attachmentName}</span>
                       </div>
                     )}
-                    <p className="whitespace-pre-line">{msg.text}</p>
+                    {msg.battleReply ? (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 w-full">
+                        <div className="rounded-xl bg-[#090E1C] border border-cyan-400/30 p-3 space-y-1.5">
+                          <div className="text-[10px] font-mono font-semibold text-cyan-300">
+                            {msg.battleReply.geminiModel || "Gemini"}
+                          </div>
+                          {msg.battleReply.gemini ? (
+                            <CodeBlockWithPlayground text={msg.battleReply.gemini} />
+                          ) : (
+                            <p className="text-xs text-rose-300">{msg.battleReply.geminiError || "No reply"}</p>
+                          )}
+                        </div>
+                        <div className="rounded-xl bg-[#090E1C] border border-fuchsia-400/30 p-3 space-y-1.5">
+                          <div className="text-[10px] font-mono font-semibold text-fuchsia-300">
+                            {msg.battleReply.openrouterModel || "OpenRouter Auto Free"}
+                          </div>
+                          {msg.battleReply.openrouter ? (
+                            <CodeBlockWithPlayground text={msg.battleReply.openrouter} />
+                          ) : (
+                            <p className="text-xs text-rose-300">{msg.battleReply.openrouterError || "No reply"}</p>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <CodeBlockWithPlayground text={msg.text} />
+                    )}
+
+                    {/* Web Search Grounding Source Chips */}
+                    {isBot && msg.sources && msg.sources.length > 0 && (
+                      <div className="mt-3 pt-2.5 border-t border-white/[0.08] flex flex-wrap gap-1.5">
+                        {msg.sources.map((src, sIdx) => {
+                          const safeHref = safeSourceUrl(src.uri);
+                          if (!safeHref) return null;
+                          return (
+                            <a
+                              key={sIdx}
+                              href={safeHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-400/30 text-[10px] text-cyan-200 hover:bg-cyan-500/20"
+                            >
+                              <Globe className="w-2.5 h-2.5" />
+                              <span className="truncate max-w-[160px]">{src.title}</span>
+                            </a>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Continue Answer button when truncated */}
+                    {isBot && msg.truncated && (
+                      <button
+                        type="button"
+                        disabled={isThinking}
+                        onClick={() =>
+                          void sendMessage(msg.promptRef || findPrecedingUserPrompt(msgIdx), {
+                            skipUserBubble: true,
+                            continueFrom: msg.text,
+                          })
+                        }
+                        className="mt-3 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-100 text-xs font-semibold cursor-pointer"
+                      >
+                        Continue Answer / जारी रखें →
+                      </button>
+                    )}
+
                     {isBot && (msg.modelBadge || msg.fallbackNotice) && (
                       <div className="mt-2 pt-2 border-t border-white/[0.06] space-y-1">
                         {msg.fallbackNotice && (
@@ -1636,6 +1898,25 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                           </button>
                         </>
                       )}
+
+                      <button
+                        type="button"
+                        disabled={sharingMsgId === msg.id}
+                        onClick={async () => {
+                          setSharingMsgId(msg.id);
+                          try {
+                            await generateAndDownloadShareCard(msg.text);
+                          } catch {
+                            // ignore
+                          } finally {
+                            setSharingMsgId(null);
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-violet-500/10 hover:bg-violet-500/20 border border-violet-400/30 text-[10px] font-medium text-violet-200 flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <Share2 className="w-2.5 h-2.5" />
+                        <span>{sharingMsgId === msg.id ? "Creating..." : "Share as Card"}</span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1666,17 +1947,14 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
         </div>
 
         <div className="p-4 pt-3 border-t border-white/[0.08] space-y-2.5">
-          {/* Free Multi-Model Switcher + Dictation Lang */}
+          {/* Free Multi-Model Switcher + Web Search + Battle Mode + Dictation Lang */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <label htmlFor="chat-model-switcher" className="text-[11px] text-[#94A3B8] shrink-0">
-                Model
-              </label>
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
               <select
                 id="chat-model-switcher"
                 value={selectedModel}
                 onChange={(e) => setSelectedModel(e.target.value as ChatModelId)}
-                className="px-2.5 py-1 rounded-lg bg-[#060A14] border border-white/[0.1] text-[11px] text-cyan-100 focus:border-cyan-400 focus:outline-none max-w-[240px]"
+                className="px-2 py-1 rounded-lg bg-[#060A14] border border-white/[0.1] text-[11px] text-cyan-100 focus:border-cyan-400 focus:outline-none max-w-[190px]"
               >
                 {MODEL_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
@@ -1684,6 +1962,34 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                   </option>
                 ))}
               </select>
+
+              {liveConfig.features.webSearch && (
+                <button
+                  type="button"
+                  onClick={() => setWebSearchEnabled((v) => !v)}
+                  className={`px-2 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                    webSearchEnabled
+                      ? "bg-cyan-500/20 border-cyan-400/55 text-cyan-100"
+                      : "bg-[#060A14] border-white/[0.1] text-[#94A3B8] hover:text-white"
+                  }`}
+                >
+                  <Globe className="w-3 h-3" />
+                  <span>Search {webSearchEnabled ? "ON" : "OFF"}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setBattleMode((v) => !v)}
+                className={`px-2 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                  battleMode
+                    ? "bg-fuchsia-500/20 border-fuchsia-400/55 text-fuchsia-100"
+                    : "bg-[#060A14] border-white/[0.1] text-[#94A3B8] hover:text-white"
+                }`}
+              >
+                <Swords className="w-3 h-3" />
+                <span>Battle {battleMode ? "ON" : "OFF"}</span>
+              </button>
             </div>
 
             <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#060A14] border border-white/[0.08]">
@@ -1702,6 +2008,23 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Response Tone Slider */}
+          <div className="flex items-center justify-between gap-3 px-1">
+            <span className="text-[10px] text-[#94A3B8] whitespace-nowrap">Tone:</span>
+            <input
+              type="range"
+              min={0}
+              max={2}
+              step={1}
+              value={toneLevel}
+              onChange={(e) => setToneLevel(Number(e.target.value) as 0 | 1 | 2)}
+              className="flex-1 accent-cyan-400 cursor-pointer h-1.5"
+            />
+            <span className="text-[10px] font-mono text-cyan-300 w-[86px] text-right whitespace-nowrap">
+              {toneLevel === 0 ? "Short (1 line)" : toneLevel === 1 ? "Medium" : "Detailed (Pro)"}
+            </span>
           </div>
 
           {/* Staged Attachment Preview & Quick Chips */}
@@ -1765,10 +2088,32 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
             <p className="text-[11px] text-amber-300 px-1">{inlineMic.error}</p>
           )}
 
+          {textDoc && (
+            <div className="rounded-xl bg-[#060A14] border border-emerald-400/30 p-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="w-4 h-4 text-emerald-300 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-white truncate">{textDoc.name}</p>
+                  <p className="text-[10px] text-[#94A3B8]">
+                    {(textDoc.sizeBytes / 1024).toFixed(1)} KB · Document Reader Ready
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTextDoc(null)}
+                aria-label="Remove document"
+                className="p-1 text-[#94A3B8] hover:text-rose-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           <input
             ref={fileInputRef}
             type="file"
-            accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf"
+            accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.md,.csv,image/jpeg,image/png,image/webp,application/pdf,text/plain,text/markdown"
             onChange={handlePickAttachment}
             className="hidden"
           />
@@ -1831,7 +2176,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
 
             <button
               type="submit"
-              disabled={(!inputText.trim() && !attachment) || isThinking}
+              disabled={(!inputText.trim() && !attachment && !textDoc) || isThinking}
               aria-label="संदेश भेजें"
               className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-violet-600 hover:brightness-110 disabled:opacity-45 text-white text-sm font-medium transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
