@@ -1,3 +1,6 @@
+import { drawAILogoOnCanvas } from "../components/AILogo";
+import { loadLogoVariant, loadNeonPalette } from "./themeStore";
+
 function wrapLines(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -74,25 +77,8 @@ export async function generateAndDownloadShareCard(rawText: string): Promise<"sh
   ctx.roundRect(48, 48, 984, 984, 48);
   ctx.stroke();
 
-  // FV Cosmic Emblem
-  const emblemGrad = ctx.createLinearGradient(104, 104, 196, 196);
-  emblemGrad.addColorStop(0, "#22d3ee");
-  emblemGrad.addColorStop(1, "#a855f7");
-  ctx.fillStyle = emblemGrad;
-  ctx.beginPath();
-  ctx.arc(150, 150, 46, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = "#040712";
-  ctx.beginPath();
-  ctx.arc(150, 150, 38, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 34px system-ui, sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("FV", 150, 151);
+  // Pure-Symbol Animated AI Logo Emblem (zero text)
+  drawAILogoOnCanvas(ctx, 102, 102, 96, loadLogoVariant(), loadNeonPalette());
 
   // Header brand
   ctx.textAlign = "left";
@@ -101,7 +87,7 @@ export async function generateAndDownloadShareCard(rawText: string): Promise<"sh
   ctx.fillText("Future Verse AI", 220, 136);
   ctx.fillStyle = "#67e8f9";
   ctx.font = "500 22px system-ui, sans-serif";
-  ctx.fillText("SMART AI COMPANION · v3.0", 220, 174);
+  ctx.fillText("ULTRA MASTER · v4.1", 220, 174);
 
   // Inner glass card
   ctx.fillStyle = "rgba(15, 23, 42, 0.72)";

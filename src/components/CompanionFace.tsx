@@ -1,5 +1,6 @@
 import React from "react";
 import { CompanionMood } from "../types/studio";
+import { useStudioTheme } from "../utils/themeStore";
 
 interface CompanionFaceProps {
   mood: CompanionMood;
@@ -10,9 +11,9 @@ interface CompanionFaceProps {
 }
 
 /**
- * Large centerpiece Futuristic Glowing Cosmic Orb / "FV" Geometric Core.
- * Built purely with lightweight SVG + GPU-composited CSS animations
- * for silky smooth rendering on 4GB RAM Android devices.
+ * Large centerpiece Futuristic Glowing Cosmic Orb with Pure-Symbol AI Core.
+ * Renders the user-selected Infinity Prism or 4-Point Quantum Star (zero text/letters)
+ * using GPU-composited CSS animations for smooth 4GB RAM Android performance.
  */
 export const CompanionFace: React.FC<CompanionFaceProps> = ({
   mood,
@@ -22,19 +23,27 @@ export const CompanionFace: React.FC<CompanionFaceProps> = ({
   speechLevel,
 }) => {
   const uid = React.useId().replace(/:/g, "");
+  const { logoVariant, neonPalette } = useStudioTheme();
+
+  const paletteColors =
+    neonPalette === "royal-gold"
+      ? ["#FFD700", "#FF9900", "#FFF3B0"]
+      : neonPalette === "neon-red"
+      ? ["#FF1744", "#FF5252", "#FF9100"]
+      : ["#22D3EE", "#A855F7", "#EC4899"];
 
   const primaryNeon = isListening
     ? "#F43F5E"
     : isThinking
-    ? "#C084FC"
+    ? paletteColors[1]
     : isSpeaking
-    ? "#22D3EE"
+    ? paletteColors[0]
     : mood === "excited" || mood === "happy"
-    ? "#38BDF8"
-    : "#22D3EE";
+    ? paletteColors[0]
+    : paletteColors[0];
 
-  const secondaryNeon = isListening ? "#FB7185" : isThinking ? "#22D3EE" : "#A855F7";
-  const tertiaryNeon = isListening ? "#FBBF24" : "#EC4899";
+  const secondaryNeon = isListening ? "#FB7185" : isThinking ? paletteColors[0] : paletteColors[1];
+  const tertiaryNeon = isListening ? "#FBBF24" : paletteColors[2];
 
   const dynamicScale = isSpeaking
     ? 1 + Math.min(0.08, Math.max(0.02, speechLevel * 0.06))
@@ -218,23 +227,47 @@ export const CompanionFace: React.FC<CompanionFaceProps> = ({
             transform="rotate(-18 128 104)"
           />
 
-          {/* Crisp Geometric "FV" Core Emblem */}
-          <text
-            x="150"
-            y={eqActive || isThinking ? "140" : "152"}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fill={`url(#fv-stage-text-${uid})`}
-            style={{
-              fontFamily: "var(--font-display, system-ui, sans-serif)",
-              fontSize: "66px",
-              fontWeight: 800,
-              letterSpacing: "-0.04em",
-              transition: "all 220ms ease",
-            }}
+          {/* Pure-Symbol AI Core Emblem (zero text/letters) */}
+          <g
+            transform={`translate(150, ${eqActive || isThinking ? 136 : 150})`}
+            style={{ transition: "transform 220ms ease" }}
           >
-            FV
-          </text>
+            {logoVariant === "star" ? (
+              <>
+                <path
+                  d="M0 -42 C6 -16 16 -6 42 0 C16 6 6 16 0 42 C-6 16 -16 6 -42 0 C-16 -6 -6 -16 0 -42 Z"
+                  fill={`url(#fv-stage-rgb1-${uid})`}
+                />
+                <path
+                  d="M0 -24 C3.5 -9 9 -3.5 24 0 C9 3.5 3.5 9 0 24 C-3.5 9 -9 3.5 -24 0 C-9 -3.5 -3.5 -9 0 -24 Z"
+                  fill={`url(#fv-stage-text-${uid})`}
+                  opacity="0.92"
+                />
+                <circle cx="0" cy="0" r="6" fill="#FFFFFF" />
+              </>
+            ) : (
+              <>
+                <path
+                  d="M-40 0 C-40 -22 -14 -22 0 0 C14 22 40 22 40 0 C40 -22 14 -22 0 0 C-14 22 -40 22 -40 0 Z"
+                  fill="none"
+                  stroke={`url(#fv-stage-rgb1-${uid})`}
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M-40 0 C-40 -22 -14 -22 0 0 C14 22 40 22 40 0 C40 -22 14 -22 0 0 C-14 22 -40 22 -40 0 Z"
+                  fill="none"
+                  stroke={`url(#fv-stage-text-${uid})`}
+                  strokeWidth="3.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity="0.9"
+                />
+                <circle cx="0" cy="0" r="5" fill="#FFFFFF" />
+              </>
+            )}
+          </g>
 
           {/* Reactive Equalizer Bars (Speaking / Listening) */}
           {eqActive && (

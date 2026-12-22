@@ -4,7 +4,9 @@ import {
   Check,
   ChevronDown,
   Copy,
+  ExternalLink,
   Film,
+  History,
   Loader2,
   Lock,
   Plus,
@@ -124,6 +126,28 @@ export const Scene4DBuilderView: React.FC<Scene4DBuilderViewProps> = ({
   const [veoNotice, setVeoNotice] = useState("");
   const [veoVideoUrl, setVeoVideoUrl] = useState("");
   const [veoStoryboard, setVeoStoryboard] = useState<VeoStoryboard | null>(null);
+  const [storyboardHistory, setStoryboardHistory] = useState<
+    Array<{ id: string; createdAt: string; storyboard: VeoStoryboard }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem("fv_storyboard_history_v4");
+      return raw ? (JSON.parse(raw) as Array<{ id: string; createdAt: string; storyboard: VeoStoryboard }>) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const saveStoryboardToHistory = (sb: VeoStoryboard) => {
+    setStoryboardHistory((prev) => {
+      const next = [{ id: `sb-${Date.now()}`, createdAt: new Date().toISOString(), storyboard: sb }, ...prev].slice(0, 12);
+      try {
+        localStorage.setItem("fv_storyboard_history_v4", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   const handleRunVeoDirector = async (forceStoryboard = false) => {
     const clean = (veoPrompt || storyIdea).trim();
@@ -148,6 +172,7 @@ export const Scene4DBuilderView: React.FC<Scene4DBuilderViewProps> = ({
         incrementUserStat("totalVideos", 1);
       } else if (res.storyboard) {
         setVeoStoryboard(res.storyboard);
+        saveStoryboardToHistory(res.storyboard);
         if (res.veoNotice) setVeoNotice(res.veoNotice);
         incrementUserStat("totalVideos", 1);
       }
@@ -578,11 +603,33 @@ export const Scene4DBuilderView: React.FC<Scene4DBuilderViewProps> = ({
           </button>
         </div>
 
-        {veoError && <p className="text-xs text-rose-300">{veoError}</p>}
+        {veoError && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-rose-300 bg-rose-500/10 border border-rose-400/30 rounded-lg px-3 py-2">
+            <span>{veoError}</span>
+            <a
+              href="https://vids.new"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>Open Google Vids</span>
+            </a>
+          </div>
+        )}
         {veoNotice && (
-          <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded-lg px-3 py-2">
-            {veoNotice}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded-lg px-3 py-2">
+            <span className="flex-1 min-w-[200px]">{veoNotice}</span>
+            <a
+              href="https://vids.new"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2.5 py-1 rounded-md bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-100 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>Open Google Vids</span>
+            </a>
+          </div>
         )}
 
         {veoVideoUrl && (
@@ -602,9 +649,43 @@ export const Scene4DBuilderView: React.FC<Scene4DBuilderViewProps> = ({
 
         {veoStoryboard && (
           <div className="space-y-3 pt-2 border-t border-white/10">
-            <div>
-              <h4 className="font-display text-sm font-bold text-white">{veoStoryboard.title}</h4>
-              <p className="text-xs text-cyan-200 mt-0.5">{veoStoryboard.hookHi}</p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h4 className="font-display text-sm font-bold text-white">{veoStoryboard.title}</h4>
+                <p className="text-xs text-cyan-200 mt-0.5">{veoStoryboard.hookHi}</p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allText = [
+                      `${veoStoryboard.title}\nHook: ${veoStoryboard.hookHi}`,
+                      ...veoStoryboard.scenes.map(
+                        (sc) =>
+                          `\n--- Scene ${sc.sceneNumber}: ${sc.titleHi} (${sc.duration}) ---\nCamera: ${sc.cameraAngle}\nMotion: ${sc.characterMotion}\nDialogue: ${sc.hindiDialogue}\nSFX: ${sc.soundEffects}\nVeo Prompt: ${sc.veoPrompt}`
+                      ),
+                    ].join("\n");
+                    void copyPrompt("veo-all-scenes", allText);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-[11px] font-semibold text-cyan-100 flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedKey === "veo-all-scenes" ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-300" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedKey === "veo-all-scenes" ? "All Copied!" : "Copy All Scenes"}</span>
+                </button>
+                <a
+                  href="https://vids.new"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-[11px] font-medium text-white inline-flex items-center gap-1"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>Google Vids</span>
+                </a>
+              </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {veoStoryboard.scenes.map((sc) => {
@@ -644,6 +725,30 @@ export const Scene4DBuilderView: React.FC<Scene4DBuilderViewProps> = ({
               })}
             </div>
           </div>
+        )}
+
+        {storyboardHistory.length > 0 && (
+          <details className="pt-2 border-t border-white/10">
+            <summary className="text-[11px] font-medium text-[#94A3B8] hover:text-cyan-200 cursor-pointer flex items-center gap-1.5 select-none">
+              <History className="w-3.5 h-3.5" />
+              <span>Saved Storyboard History ({storyboardHistory.length})</span>
+            </summary>
+            <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {storyboardHistory.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setVeoStoryboard(item.storyboard)}
+                  className="text-left p-2.5 rounded-lg bg-[#060A14] hover:bg-white/[0.06] border border-white/10 transition-colors cursor-pointer"
+                >
+                  <p className="text-xs font-semibold text-white truncate">{item.storyboard.title}</p>
+                  <p className="text-[10px] text-[#94A3B8] mt-0.5">
+                    {item.storyboard.scenes.length} scenes · {new Date(item.createdAt).toLocaleDateString()}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </details>
         )}
       </section>
 

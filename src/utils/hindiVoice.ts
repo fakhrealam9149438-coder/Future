@@ -1,7 +1,98 @@
-import { StudioLanguage, StudioSettings, VoiceEffectId, VoiceGender } from "../types/studio";
+import { StudioLanguage, StudioSettings, VoiceEffectId, VoiceGender, VoiceProfileId } from "../types/studio";
 import { stripEmojisForSpeech } from "./subtitleUtils";
 
 const VOICE_EFFECT_KEY = "fv_voice_effect_v1";
+const VOICE_PROFILE_KEY = "fv_voice_profile_v4";
+const AUTO_PITCH_SPEED_KEY = "fv_auto_pitch_speed_v4";
+
+export const VOICE_PROFILES: Array<{
+  id: VoiceProfileId;
+  label: string;
+  gender: VoiceGender;
+  basePitch: number;
+  baseRate: number;
+  priorityKeywords: string[];
+}> = [
+  {
+    id: "ai-male",
+    label: "AI Male (Friendly)",
+    gender: "male",
+    basePitch: 0.92,
+    baseRate: 0.99,
+    priorityKeywords: ["google हिन्दी", "madhur", "hemant", "rishi", "prabhat", "daniel", "alex", "google uk english male"],
+  },
+  {
+    id: "alex",
+    label: "Alex (Deep Narrator)",
+    gender: "male",
+    basePitch: 0.80,
+    baseRate: 0.95,
+    priorityKeywords: ["alex", "daniel", "aaron", "google us english male", "rishi", "madhur"],
+  },
+  {
+    id: "female",
+    label: "Female (Natural)",
+    gender: "female",
+    basePitch: 1.06,
+    baseRate: 1.0,
+    priorityKeywords: ["kalpana", "swara", "google हिन्दी female", "samantha", "neerja", "lekha"],
+  },
+];
+
+export function loadVoiceProfile(): VoiceProfileId {
+  try {
+    const raw = localStorage.getItem(VOICE_PROFILE_KEY);
+    if (raw === "ai-male" || raw === "alex" || raw === "female") return raw;
+  } catch {
+    // ignore
+  }
+  return "ai-male";
+}
+
+export function saveVoiceProfile(profile: VoiceProfileId): void {
+  try {
+    localStorage.setItem(VOICE_PROFILE_KEY, profile);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadAutoPitchSpeed(): boolean {
+  try {
+    const raw = localStorage.getItem(AUTO_PITCH_SPEED_KEY);
+    if (raw === "false") return false;
+  } catch {
+    // ignore
+  }
+  return true; // ON by default
+}
+
+export function saveAutoPitchSpeed(enabled: boolean): void {
+  try {
+    localStorage.setItem(AUTO_PITCH_SPEED_KEY, String(enabled));
+  } catch {
+    // ignore
+  }
+}
+
+export function detectSpeechMoodDelta(text: string): { pitchDelta: number; rateDelta: number; mood: string } {
+  const sample = String(text || "");
+  const hasComedyOrAction =
+    /[😂🤣🔥⚡🎉]|!{1,}|\bhaha\b|\bjoke\b|\bcomedy\b|\baction\b|\bwow\b|\bbro\b|\bअरे\b|\bकमाल\b|\bमज़ा\b/i.test(
+      sample
+    );
+  const hasSeriousOrHero =
+    /\b(important|warning|serious|hero|lesson|explain|summary|conclusion|notice|truth|सच्चाई|जरूरी|सावधान|कहानी|नियम|समझो)\b/i.test(
+      sample
+    );
+  if (hasComedyOrAction) {
+    return { pitchDelta: 0.12, rateDelta: 0.08, mood: "exciting" };
+  }
+  if (hasSeriousOrHero) {
+    return { pitchDelta: -0.08, rateDelta: -0.04, mood: "serious" };
+  }
+  return { pitchDelta: 0, rateDelta: 0, mood: "normal" };
+}
 
 export const VOICE_EFFECT_PRESETS: Array<{
   id: VoiceEffectId;
@@ -280,45 +371,53 @@ export function resolveVoicePlaybackConfig(
   settings: StudioSettings,
   language: StudioLanguage = settings.language,
   speedMultiplier = 1,
-  voiceEffect: VoiceEffectId = loadVoiceEffect()
+  voiceEffect: VoiceEffectId = loadVoiceEffect(),
+  spokenTextSample = ""
 ): ResolvedVoicePlayback {
-  const gender: VoiceGender = settings.voiceGender || "male";
-  const chosen = selectPreferredVoice(voices, settings.voiceName, language, gender);
-  const detected = chosen ? detectVoiceGender(chosen.name) : "unknown";
-  const hasNativeGenderVoice = Boolean(chosen && detected === gender);
+  const profileId: VoiceProfileId = settings.voiceProfile || loadVoiceProfile() || (settings.voiceGender === "female" ? "female" : "ai-male");
+  const profile = VOICE_PROFILES.find((p) => p.id === profileId) || VOICE_PROFILES[0];
+  const gender: VoiceGender = profile.gender;
 
-  const rawRate = typeof settings.speechRate === "number" ? settings.speechRate : gender === "male" ? 0.92 : 1.0;
-  const rawPitch = typeof settings.speechPitch === "number" ? settings.speechPitch : gender === "male" ? 0.65 : 1.05;
-  const speed = Number.isFinite(speedMultiplier) && speedMultiplier > 0 ? speedMultiplier : 1;
-  const preset = VOICE_EFFECT_PRESETS.find((p) => p.id === voiceEffect) || VOICE_EFFECT_PRESETS[0];
-
-  let baseRate = rawRate;
-  let pitch = rawPitch;
-  let fallbackTuningActive = false;
-
-  if (gender === "male") {
-    if (!hasNativeGenderVoice) {
-      // No native Hindi/Indian male voice installed -> deep pitch 0.65 and slower rate 0.92 so it genuinely sounds masculine
-      pitch = 0.65;
-      baseRate = 0.92;
-      fallbackTuningActive = true;
-    } else {
-      pitch = Math.max(0.65, Math.min(0.95, rawPitch));
-      baseRate = Math.max(0.85, Math.min(1.15, rawRate));
-    }
-  } else {
-    if (!hasNativeGenderVoice) {
-      pitch = 1.05;
-      baseRate = 1.0;
-      fallbackTuningActive = true;
-    } else {
-      pitch = Math.max(0.98, Math.min(1.25, rawPitch < 0.95 ? 1.05 : rawPitch));
-      baseRate = Math.max(0.88, Math.min(1.15, rawRate));
+  let chosen = selectPreferredVoice(voices, settings.voiceName, language, gender);
+  // Prioritize requested profile keywords (e.g. Alex -> Alex / Daniel / Aaron / Google US English Male)
+  if (!settings.voiceName && voices.length > 0) {
+    for (const kw of profile.priorityKeywords) {
+      const hit = voices.find((v) => v.name.toLowerCase().includes(kw));
+      if (hit) {
+        chosen = hit;
+        break;
+      }
     }
   }
 
-  const finalPitch = Math.max(0.45, Math.min(1.5, Number((pitch + preset.pitchDelta).toFixed(2))));
-  const rate = Math.max(0.6, Math.min(1.85, Number((baseRate * speed * preset.rateMult).toFixed(2))));
+  const detected = chosen ? detectVoiceGender(chosen.name) : "unknown";
+  const hasNativeGenderVoice = Boolean(chosen && detected === gender);
+
+  const autoMode = settings.autoPitchSpeed ?? loadAutoPitchSpeed();
+  const speed = Number.isFinite(speedMultiplier) && speedMultiplier > 0 ? speedMultiplier : 1;
+  const preset = VOICE_EFFECT_PRESETS.find((p) => p.id === voiceEffect) || VOICE_EFFECT_PRESETS[0];
+
+  let baseRate = autoMode ? profile.baseRate : typeof settings.speechRate === "number" ? settings.speechRate : profile.baseRate;
+  let pitch = autoMode ? profile.basePitch : typeof settings.speechPitch === "number" ? settings.speechPitch : profile.basePitch;
+  let fallbackTuningActive = false;
+
+  if (!hasNativeGenderVoice) {
+    if (gender === "male") {
+      pitch = profileId === "alex" ? 0.72 : 0.78;
+      baseRate = Math.min(baseRate, 0.94);
+    } else {
+      pitch = 1.06;
+      baseRate = 1.0;
+    }
+    fallbackTuningActive = true;
+  }
+
+  const moodDelta = autoMode && spokenTextSample ? detectSpeechMoodDelta(spokenTextSample) : { pitchDelta: 0, rateDelta: 0 };
+  const rawPitchFinal = pitch + moodDelta.pitchDelta + preset.pitchDelta;
+  const rawRateFinal = (baseRate + moodDelta.rateDelta) * speed * preset.rateMult;
+
+  const finalPitch = Math.max(0.6, Math.min(1.35, Number(rawPitchFinal.toFixed(2))));
+  const rate = Math.max(0.75, Math.min(1.4, Number(rawRateFinal.toFixed(2))));
 
   return {
     voice: chosen,
@@ -443,7 +542,14 @@ export function speakWithStudioVoice(params: {
     const voices = await loadVoicesAsync(900);
     if (myToken !== speakToken) return;
 
-    const config = resolveVoicePlaybackConfig(voices, settings, language, speedMultiplier, voiceEffect);
+    const config = resolveVoicePlaybackConfig(
+      voices,
+      settings,
+      language,
+      speedMultiplier,
+      voiceEffect,
+      spokenText
+    );
     const preset = VOICE_EFFECT_PRESETS.find((p) => p.id === voiceEffect) || VOICE_EFFECT_PRESETS[0];
     const utterance = new SpeechSynthesisUtterance(spokenText);
 

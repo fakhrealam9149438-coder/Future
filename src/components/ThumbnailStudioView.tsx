@@ -1,11 +1,26 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Download, Monitor, Smartphone, Sparkles, Upload } from "lucide-react";
+import { Download, Loader2, Monitor, RotateCcw, Smartphone, Sparkles, Upload, Wand2 } from "lucide-react";
 import {
   HistoryItem,
   STUDIO_BACKDROPS,
   ThumbnailConfig,
   ThumbnailPreset,
 } from "../types/studio";
+import { askFutureVerseAssistant } from "../utils/geminiClient";
+import { useStudioTheme } from "../utils/themeStore";
+import { drawAILogoOnCanvas } from "./AILogo";
+
+const THUMB_DRAFT_KEY = "fv_thumbnail_draft_v4";
+
+type ThumbStamp = "🔥" | "😂" | "😱" | "⚡" | "ARROW ↗" | "AI_LOGO";
+const STAMP_OPTIONS: Array<{ id: ThumbStamp; label: string }> = [
+  { id: "🔥", label: "🔥" },
+  { id: "😂", label: "😂" },
+  { id: "😱", label: "😱" },
+  { id: "⚡", label: "⚡" },
+  { id: "ARROW ↗", label: "ARROW ↗" },
+  { id: "AI_LOGO", label: "AI Logo" },
+];
 
 interface ThumbnailStudioViewProps {
   config: ThumbnailConfig;
@@ -93,9 +108,61 @@ export const ThumbnailStudioView: React.FC<ThumbnailStudioViewProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const draggingRef = useRef(false);
+  const { logoVariant, neonPalette } = useStudioTheme();
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [feedMode, setFeedMode] = useState<"mobile" | "desktop">("desktop");
+  const [ytTheme, setYtTheme] = useState<"dark" | "light">("dark");
   const [loadedImage, setLoadedImage] = useState<HTMLImageElement | null>(null);
+  const [imageFit, setImageFit] = useState<"cover" | "fit">("cover");
+  const [darkOverlay, setDarkOverlay] = useState<number>(0.25);
+  const [useCustomGrad, setUseCustomGrad] = useState<boolean>(false);
+  const [gradStart, setGradStart] = useState<string>("#0F172A");
+  const [gradEnd, setGradEnd] = useState<string>("#6D28D9");
+  const [activeStamps, setActiveStamps] = useState<ThumbStamp[]>(["AI_LOGO"]);
+  const [aiSuggestLoading, setAiSuggestLoading] = useState(false);
+  const [aiSuggestNote, setAiSuggestNote] = useState("");
+  const hydratedDraftRef = useRef(false);
+
+  // Restore saved draft once on mount
+  useEffect(() => {
+    if (hydratedDraftRef.current) return;
+    hydratedDraftRef.current = true;
+    try {
+      const raw = localStorage.getItem(THUMB_DRAFT_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        imageFit?: "cover" | "fit";
+        darkOverlay?: number;
+        useCustomGrad?: boolean;
+        gradStart?: string;
+        gradEnd?: string;
+        activeStamps?: ThumbStamp[];
+        ytTheme?: "dark" | "light";
+      };
+      if (parsed.imageFit === "cover" || parsed.imageFit === "fit") setImageFit(parsed.imageFit);
+      if (typeof parsed.darkOverlay === "number") setDarkOverlay(parsed.darkOverlay);
+      if (typeof parsed.useCustomGrad === "boolean") setUseCustomGrad(parsed.useCustomGrad);
+      if (typeof parsed.gradStart === "string") setGradStart(parsed.gradStart);
+      if (typeof parsed.gradEnd === "string") setGradEnd(parsed.gradEnd);
+      if (Array.isArray(parsed.activeStamps)) setActiveStamps(parsed.activeStamps);
+      if (parsed.ytTheme === "dark" || parsed.ytTheme === "light") setYtTheme(parsed.ytTheme);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Auto-save draft preferences
+  useEffect(() => {
+    if (!hydratedDraftRef.current) return;
+    try {
+      localStorage.setItem(
+        THUMB_DRAFT_KEY,
+        JSON.stringify({ imageFit, darkOverlay, useCustomGrad, gradStart, gradEnd, activeStamps, ytTheme })
+      );
+    } catch {
+      // ignore
+    }
+  }, [imageFit, darkOverlay, useCustomGrad, gradStart, gradEnd, activeStamps, ytTheme]);
 
   const aspect = config.aspect || "16:9";
   const canvasW = aspect === "9:16" ? 720 : 1280;
@@ -139,11 +206,16 @@ export const ThumbnailStudioView: React.FC<ThumbnailStudioViewProps> = ({
     const w = canvasW;
     const h = canvasH;
 
-    // Background Gradient
+    // Background Gradient (preset backdrop or custom 2-color gradient)
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, selectedBackdrop.gradient[0]);
-    grad.addColorStop(0.55, selectedBackdrop.gradient[1]);
-    grad.addColorStop(1, selectedBackdrop.gradient[2]);
+    if (useCustomGrad) {
+      grad.addColorStop(0, gradStart);
+      grad.addColorStop(1, gradEnd);
+    } else {
+      grad.addColorStop(0, selectedBackdrop.gradient[0]);
+      grad.addColorStop(0.55, selectedBackdrop.gradient[1]);
+      grad.addColorStop(1, selectedBackdrop.gradient[2]);
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
@@ -152,12 +224,26 @@ export const ThumbnailStudioView: React.FC<ThumbnailStudioViewProps> = ({
       const canvasAspect = w / h;
       let drawW = w;
       let drawH = h;
-      if (imgAspect > canvasAspect) {
-        drawW = h * imgAspect;
+      if (imageFit === "cover") {
+        if (imgAspect > canvasAspect) {
+          drawW = h * imgAspect;
+        } else {
+          drawH = w / imgAspect;
+        }
       } else {
-        drawH = w / imgAspect;
+        if (imgAspect > canvasAspect) {
+          drawH = w / imgAspect;
+        } else {
+          drawW = h * imgAspect;
+        }
       }
       ctx.drawImage(loadedImage, (w - drawW) / 2, (h - drawH) / 2, drawW, drawH);
+    }
+
+    // Gallery dark overlay (0–70%)
+    if (darkOverlay > 0) {
+      ctx.fillStyle = `rgba(0,0,0,${Math.max(0, Math.min(0.7, darkOverlay))})`;
+      ctx.fillRect(0, 0, w, h);
     }
 
     // Preset accent tint glow
@@ -303,6 +389,40 @@ export const ThumbnailStudioView: React.FC<ThumbnailStudioViewProps> = ({
       ctx.restore();
     }
 
+    // Quick Stamps (emojis, ARROW ↗, and pure-symbol AI Logo watermark)
+    let stampIdx = 0;
+    for (const stamp of activeStamps) {
+      if (stamp === "AI_LOGO") {
+        const logoSize = aspect === "9:16" ? 72 : 84;
+        drawAILogoOnCanvas(ctx, w - logoSize - 28, h - logoSize - 26, logoSize, logoVariant, neonPalette);
+      } else if (stamp === "ARROW ↗") {
+        ctx.save();
+        ctx.font = `900 ${aspect === "9:16" ? 74 : 96}px system-ui, sans-serif`;
+        ctx.fillStyle = "#FF3B30";
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 5;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "bottom";
+        const ax = w - 42;
+        const ay = Math.max(180, h - 130);
+        ctx.strokeText("↗", ax, ay);
+        ctx.fillText("↗", ax, ay);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.font = `${aspect === "9:16" ? 68 : 84}px system-ui, sans-serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        const sx = 34 + stampIdx * 96;
+        const sy = h - 30;
+        ctx.shadowColor = "rgba(0,0,0,0.65)";
+        ctx.shadowBlur = 14;
+        ctx.fillText(stamp, sx, sy);
+        ctx.restore();
+        stampIdx += 1;
+      }
+    }
+
     ctx.strokeStyle = "rgba(34,211,238,0.22)";
     ctx.lineWidth = 4;
     ctx.strokeRect(2, 2, w - 4, h - 4);
@@ -312,7 +432,102 @@ export const ThumbnailStudioView: React.FC<ThumbnailStudioViewProps> = ({
     } catch {
       // ignore
     }
-  }, [config, loadedImage, selectedBackdrop, canvasW, canvasH, aspect, textPosX, textPosY]);
+  }, [
+    config,
+    loadedImage,
+    selectedBackdrop,
+    canvasW,
+    canvasH,
+    aspect,
+    textPosX,
+    textPosY,
+    imageFit,
+    darkOverlay,
+    useCustomGrad,
+    gradStart,
+    gradEnd,
+    activeStamps,
+    logoVariant,
+    neonPalette,
+  ]);
+
+  const toggleStamp = (stamp: ThumbStamp) => {
+    setActiveStamps((prev) =>
+      prev.includes(stamp) ? prev.filter((s) => s !== stamp) : [...prev, stamp]
+    );
+  };
+
+  const handleAiSuggest = async () => {
+    if (aiSuggestLoading) return;
+    setAiSuggestLoading(true);
+    setAiSuggestNote("");
+    try {
+      const topic = config.previewTitle || config.headline || "Viral AI Creator Video";
+      const res = await askFutureVerseAssistant({
+        message: `Suggest ONE catchy YouTube thumbnail text & color combo for topic: "${topic}". Respond STRICTLY as valid JSON only (no markdown): {"headline":"2-4 punchy words","subline":"short 3-5 words","callout":"2 word tag","accent":"#22D3EE","gradStart":"#0F172A","gradEnd":"#7C3AED"}`,
+        language: "Hinglish",
+        channelName,
+        niche: "YouTube Creator",
+        history: [],
+        memoryVault: { facts: [], customInstruction: "", chatHistory: [], updatedAt: new Date().toISOString() },
+      });
+      const jsonMatch = res.reply.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]) as {
+          headline?: string;
+          subline?: string;
+          callout?: string;
+          accent?: string;
+          gradStart?: string;
+          gradEnd?: string;
+        };
+        const isHex = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
+        onChange({
+          ...config,
+          headline: parsed.headline?.slice(0, 32) || config.headline,
+          subline: parsed.subline?.slice(0, 42) || config.subline,
+          callout: parsed.callout?.slice(0, 22) || config.callout,
+          accentColor: isHex(parsed.accent) ? parsed.accent : config.accentColor,
+        });
+        if (isHex(parsed.gradStart) && isHex(parsed.gradEnd)) {
+          setGradStart(parsed.gradStart);
+          setGradEnd(parsed.gradEnd);
+          setUseCustomGrad(true);
+        }
+        setAiSuggestNote("AI suggested a fresh high-CTR text & gradient combo!");
+      } else {
+        setAiSuggestNote("Try again — AI returned plain text.");
+      }
+    } catch {
+      setAiSuggestNote("AI Helper temporarily busy. Please retry.");
+    } finally {
+      setAiSuggestLoading(false);
+    }
+  };
+
+  const handleResetCanvas = () => {
+    setImageFit("cover");
+    setDarkOverlay(0.25);
+    setUseCustomGrad(false);
+    setGradStart("#0F172A");
+    setGradEnd("#6D28D9");
+    setActiveStamps(["AI_LOGO"]);
+    setAiSuggestNote("");
+    onChange({
+      ...config,
+      headline: "5 फ्री AI टूल्स",
+      subline: "बिना एक रुपया खर्च किए",
+      callout: "2026 क्रिएटर गाइड",
+      badgeTag: "4K",
+      customImageUrl: undefined,
+      accentColor: "#22D3EE",
+      vignette: 0.65,
+      fontSize: 104,
+      textPosX: 0.08,
+      textPosY: 0.48,
+      layout: "split",
+    });
+  };
 
   const updatePosFromPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -440,31 +655,52 @@ export const ThumbnailStudioView: React.FC<ThumbnailStudioViewProps> = ({
               Feed Preview
             </h3>
 
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#060A14] border border-white/[0.07]">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setFeedMode("desktop")}
-                className={`px-2.5 py-1 rounded-md text-xs flex items-center gap-1.5 cursor-pointer ${
-                  feedMode === "desktop" ? "bg-white/10 text-white" : "text-[#94A3B8]"
+                onClick={() => setYtTheme((t) => (t === "dark" ? "light" : "dark"))}
+                className={`px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer ${
+                  ytTheme === "light"
+                    ? "bg-white text-slate-900 border-slate-300"
+                    : "bg-[#0F0F0F] text-white border-white/15"
                 }`}
               >
-                <Monitor className="w-3.5 h-3.5" />
-                <span>डेस्कटॉप</span>
+                YT {ytTheme === "dark" ? "Dark" : "Light"}
               </button>
-              <button
-                type="button"
-                onClick={() => setFeedMode("mobile")}
-                className={`px-2.5 py-1 rounded-md text-xs flex items-center gap-1.5 cursor-pointer ${
-                  feedMode === "mobile" ? "bg-white/10 text-white" : "text-[#94A3B8]"
-                }`}
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>मोबाइल</span>
-              </button>
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-[#060A14] border border-white/[0.07]">
+                <button
+                  type="button"
+                  onClick={() => setFeedMode("desktop")}
+                  className={`px-2.5 py-1 rounded-md text-xs flex items-center gap-1.5 cursor-pointer ${
+                    feedMode === "desktop" ? "bg-white/10 text-white" : "text-[#94A3B8]"
+                  }`}
+                >
+                  <Monitor className="w-3.5 h-3.5" />
+                  <span>डेस्कटॉप</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFeedMode("mobile")}
+                  className={`px-2.5 py-1 rounded-md text-xs flex items-center gap-1.5 cursor-pointer ${
+                    feedMode === "mobile" ? "bg-white/10 text-white" : "text-[#94A3B8]"
+                  }`}
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>मोबाइल</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className={feedMode === "mobile" ? "max-w-[280px]" : "max-w-[360px]"}>
+          <div
+            className={`rounded-xl p-3 border transition-colors ${
+              feedMode === "mobile" ? "max-w-[300px]" : "max-w-[390px]"
+            } ${
+              ytTheme === "light"
+                ? "bg-white border-slate-300 text-slate-900"
+                : "bg-[#0F0F0F] border-white/15 text-white"
+            }`}
+          >
             <div
               className={`relative rounded-lg overflow-hidden bg-black border border-white/[0.08] ${
                 aspect === "9:16" ? "aspect-[9/16] max-w-[200px]" : "aspect-video"
@@ -486,10 +722,14 @@ export const ThumbnailStudioView: React.FC<ThumbnailStudioViewProps> = ({
                 {channelName.slice(0, 1).toUpperCase()}
               </div>
               <div className="min-w-0 space-y-1">
-                <p className="text-sm font-semibold text-white line-clamp-2 leading-snug">
+                <p
+                  className={`text-sm font-semibold line-clamp-2 leading-snug ${
+                    ytTheme === "light" ? "text-slate-900" : "text-white"
+                  }`}
+                >
                   {config.previewTitle}
                 </p>
-                <p className="text-xs text-[#94A3B8]">
+                <p className={`text-xs ${ytTheme === "light" ? "text-slate-600" : "text-[#94A3B8]"}`}>
                   {channelName} · 14K व्यूज़ · 2 घंटे पहले
                 </p>
               </div>
@@ -722,17 +962,140 @@ export const ThumbnailStudioView: React.FC<ThumbnailStudioViewProps> = ({
             </div>
           </div>
 
-          <div className="pt-2">
-            <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#060A14] border border-cyan-400/30 hover:border-cyan-400 text-xs font-medium text-white cursor-pointer">
-              <Upload className="w-3.5 h-3.5 text-cyan-400" />
-              <span>{config.customImageUrl ? "अपनी फोटो बदलें" : "अपनी फोटो अपलोड करें"}</span>
+          {/* Quick Stamps (incl. pure-symbol AI Logo stamp) */}
+          <div className="space-y-2">
+            <label className="block text-xs text-[#94A3B8]">Quick Stamps &amp; AI Logo Watermark</label>
+            <div className="flex flex-wrap gap-1.5">
+              {STAMP_OPTIONS.map((st) => {
+                const active = activeStamps.includes(st.id);
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => toggleStamp(st.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                      active
+                        ? "bg-cyan-500/25 border-cyan-400 text-white"
+                        : "bg-[#060A14] border-white/[0.08] text-[#CBD5E1] hover:text-white"
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2-Color Custom Gradient Picker */}
+          <div className="rounded-xl bg-[#060A14] border border-white/[0.08] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-[#CBD5E1] font-medium">Custom 2-Color Gradient</span>
+              <button
+                type="button"
+                onClick={() => setUseCustomGrad((v) => !v)}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-mono border cursor-pointer ${
+                  useCustomGrad
+                    ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
+                    : "bg-white/5 border-white/10 text-[#94A3B8]"
+                }`}
+              >
+                {useCustomGrad ? "ACTIVE" : "OFF"}
+              </button>
+            </div>
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-1.5 text-[11px] text-[#94A3B8]">
+                <input
+                  type="color"
+                  value={gradStart}
+                  onChange={(e) => {
+                    setGradStart(e.target.value);
+                    setUseCustomGrad(true);
+                  }}
+                  className="w-7 h-7 rounded cursor-pointer bg-transparent border-0"
+                />
+                <span>Start</span>
+              </label>
+              <label className="flex items-center gap-1.5 text-[11px] text-[#94A3B8]">
+                <input
+                  type="color"
+                  value={gradEnd}
+                  onChange={(e) => {
+                    setGradEnd(e.target.value);
+                    setUseCustomGrad(true);
+                  }}
+                  className="w-7 h-7 rounded cursor-pointer bg-transparent border-0"
+                />
+                <span>End</span>
+              </label>
+            </div>
+          </div>
+
+          {/* Upload + Cover/Fit + Dark Overlay 0-70% */}
+          <div className="space-y-3 pt-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#060A14] border border-cyan-400/30 hover:border-cyan-400 text-xs font-medium text-white cursor-pointer">
+                <Upload className="w-3.5 h-3.5 text-cyan-400" />
+                <span>{config.customImageUrl ? "फोटो बदलें" : "अपनी फोटो अपलोड करें"}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleUploadBackdrop}
+                  className="hidden"
+                />
+              </label>
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-[#060A14] border border-white/10">
+                {(["cover", "fit"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setImageFit(m)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium capitalize cursor-pointer ${
+                      imageFit === m ? "bg-cyan-500/25 text-cyan-200" : "text-[#94A3B8]"
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs text-[#94A3B8] mb-1">
+                <span>Dark Overlay (Gallery Readability)</span>
+                <span className="font-mono tabular-nums text-white">{Math.round(darkOverlay * 100)}%</span>
+              </div>
               <input
-                type="file"
-                accept="image/*"
-                onChange={handleUploadBackdrop}
-                className="hidden"
+                type="range"
+                min={0}
+                max={0.7}
+                step={0.05}
+                value={darkOverlay}
+                onChange={(e) => setDarkOverlay(Number(e.target.value))}
+                className="w-full accent-cyan-400"
               />
-            </label>
+            </div>
+
+            {/* AI Helper + Reset */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={aiSuggestLoading}
+                onClick={() => void handleAiSuggest()}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-cyan-500/25 to-violet-600/25 hover:brightness-110 border border-cyan-400/45 text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {aiSuggestLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5 text-cyan-300" />}
+                <span>AI Suggest Text &amp; Colors</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleResetCanvas}
+                className="px-3 py-2 rounded-xl bg-white/5 hover:bg-rose-500/15 border border-white/10 text-xs font-medium text-[#CBD5E1] hover:text-rose-200 flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            </div>
+            {aiSuggestNote && <p className="text-[11px] text-emerald-300">{aiSuggestNote}</p>}
           </div>
         </div>
       </div>

@@ -28,14 +28,14 @@ interface ChatExtrasModalProps {
 }
 
 const WHATS_NEW_ITEMS = [
-  "Safe Google Search Grounding toggle + clickable web source chips with automatic retry fallback.",
-  "Battle Mode: Compare Gemini & OpenRouter Free answers side-by-side in chat.",
-  "8192 Max Tokens + zero message cut-off + 'Continue Answer / जारी रखें' button.",
-  "Male/Female Voice Selector fixed + Voice Effect Presets (Normal, Robot, Studio Mic, Radio, Deep Bass).",
-  "Mini Code Playground ('Run Code' sandboxed preview right inside chat code blocks).",
-  "New Creator Tools Hub: YouTube Live Checker, Voiceover Script, Movie Recap, AI Image/Logo Prompts, Thumbnail Studio & Song Lyricist.",
-  "Upgraded 3D/4D Video Tab with Google Veo API + Pro 3D Cinematic Storyboard fallback.",
-  "Student Quiz Master Mode, Interactive Story Game (A/B choices), Profile Badges & Share as Card PNG.",
+  "Pure-Symbol Animated AI Logo (Infinity Prism & 4-Point Quantum Star) + 3 Neon Themes (Cyber Blue, Royal Gold, Neon Red) & Lite Mode.",
+  "Voice Engine v4.1: AI Male, Alex & Natural Female profiles with mood-reactive Auto Pitch & Auto Speed.",
+  "Ultra 15-Agent Autonomous Studio v2.0 with 6-step chain-memory pipeline, Regenerate Step, Send to Thumbnail & Custom Agent Builder.",
+  "Universal Smart Translator tab (17 languages + Custom, Auto-Detect, Swap, Voice Mic & Listen) + per-reply Translate button.",
+  "Smart Chat Upgrades: Magic Prompt Improver (✨), Quick Templates Bar, Chat Folders, Star/Favorites Vault (⭐), Instant Language Switcher & Full Backup (.json).",
+  "Pro Thumbnail Studio: Cover/Fit upload, 2-color custom gradient, quick stamps incl. AI Logo stamp, AI Suggest Text & Colors, and YouTube Dark/Light preview.",
+  "Video Director v4.1: Copy All Scenes, safe Google Vids link fallback & saved Storyboard history.",
+  "Smart JSON Error Shield with concise Hindi fallback hints, Retry button & 8192 max tokens with Continue Answer.",
 ];
 
 export const ChatExtrasModal: React.FC<ChatExtrasModalProps> = ({
@@ -146,7 +146,7 @@ export const ChatExtrasModal: React.FC<ChatExtrasModalProps> = ({
               {mode === "quiz" && "Student Quiz Master"}
               {mode === "story" && "Interactive Story Game"}
               {mode === "profile" && "Creator Profile & Badges"}
-              {mode === "whatsnew" && "What's New in Future Verse v3.0"}
+              {mode === "whatsnew" && "What's New in Future Verse v4.1 Ultra"}
             </h3>
           </div>
           <button
@@ -431,7 +431,7 @@ export const ChatExtrasModal: React.FC<ChatExtrasModalProps> = ({
           {mode === "whatsnew" && (
             <div className="space-y-3">
               <p className="text-xs text-[#94A3B8]">
-                Future Verse AI — MEGA v3.0 Upgrade by <span className="text-cyan-300 font-semibold">Ayan (अयान)</span>
+                Future Verse AI — ULTRA MASTER v4.1 Upgrade by <span className="text-cyan-300 font-semibold">Ayan (अयान)</span>
               </p>
               <ul className="space-y-2">
                 {WHATS_NEW_ITEMS.map((item, idx) => (

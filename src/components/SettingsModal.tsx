@@ -1,20 +1,48 @@
-import React, { useEffect, useState } from "react";
-import { Brain, Check, Code2, Download, Loader2, Lock, Palette, RotateCcw, Sliders, Trash2, Tv, Unlock, Volume2, X } from "lucide-react";
-import { StudioLanguage, StudioSettings, VoiceGender } from "../types/studio";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  BatteryCharging,
+  Brain,
+  Check,
+  Code2,
+  Download,
+  Loader2,
+  Lock,
+  Palette,
+  RotateCcw,
+  Sliders,
+  Sparkles,
+  Square,
+  Trash2,
+  Tv,
+  Unlock,
+  Upload,
+  Volume2,
+  X,
+} from "lucide-react";
+import { StudioLanguage, StudioSettings, VoiceGender, VoiceProfileId } from "../types/studio";
 import { verifyDeveloperPasscode } from "../utils/geminiClient";
 import {
   formatVoiceOptionLabel,
+  loadAutoPitchSpeed,
+  loadVoiceProfile,
   resolveVoicePlaybackConfig,
+  saveAutoPitchSpeed,
+  saveVoiceProfile,
   sortVoicesForSelector,
   speakWithStudioVoice,
+  stopStudioVoice,
+  VOICE_PROFILES,
 } from "../utils/hindiVoice";
 import {
+  NEON_PALETTES,
   STUDIO_DENSITIES,
   STUDIO_FONT_SIZES,
   STUDIO_THEMES,
   useStudioTheme,
 } from "../utils/themeStore";
 import { setDeveloperMode, useDailyUsage } from "../utils/usageLimits";
+import { exportFullBackupJson, importFullBackupJson } from "../utils/workspaceStore";
+import { AILogo } from "./AILogo";
 import { DevControlPanel } from "./DevControlPanel";
 
 interface SettingsModalProps {
@@ -39,7 +67,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [confirmClearMem, setConfirmClearMem] = useState(false);
   const [memoryClearedToast, setMemoryClearedToast] = useState(false);
   const { isDevMode } = useDailyUsage();
-  const { theme, setTheme, fontSize, setFontSize, density, setDensity } = useStudioTheme();
+  const {
+    theme,
+    setTheme,
+    fontSize,
+    setFontSize,
+    density,
+    setDensity,
+    logoVariant,
+    setLogoVariant,
+    neonPalette,
+    setNeonPalette,
+    liteMode,
+    toggleLiteMode,
+  } = useStudioTheme();
   const [showDevPrompt, setShowDevPrompt] = useState(false);
   const [devCodeInput, setDevCodeInput] = useState("");
   const [devVerifying, setDevVerifying] = useState(false);
@@ -47,9 +88,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [draft, setDraft] = useState<StudioSettings>(settings);
   const [savedNotice, setSavedNotice] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [backupNotice, setBackupNotice] = useState<string>("");
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setDraft(settings);
+    setDraft({
+      ...settings,
+      voiceProfile: settings.voiceProfile || loadVoiceProfile(),
+      autoPitchSpeed:
+        typeof settings.autoPitchSpeed === "boolean"
+          ? settings.autoPitchSpeed
+          : loadAutoPitchSpeed(),
+    });
   }, [settings, isOpen]);
 
   useEffect(() => {
@@ -66,19 +116,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleGenderChange = (gender: VoiceGender) => {
+  const activeProfileId: VoiceProfileId = draft.voiceProfile || loadVoiceProfile();
+  const autoPitchSpeed =
+    typeof draft.autoPitchSpeed === "boolean" ? draft.autoPitchSpeed : loadAutoPitchSpeed();
+
+  const handleProfileChange = (profileId: VoiceProfileId) => {
+    const profile = VOICE_PROFILES.find((p) => p.id === profileId) || VOICE_PROFILES[0];
+    saveVoiceProfile(profileId);
     try {
-      localStorage.setItem("fv_voice_gender", gender);
+      localStorage.setItem("fv_voice_gender", profile.gender);
     } catch {
       // ignore
     }
     setDraft((prev) => ({
       ...prev,
-      voiceGender: gender,
+      voiceProfile: profileId,
+      voiceGender: profile.gender,
       voiceName: "",
-      speechPitch: gender === "male" ? 0.65 : 1.05,
-      speechRate: gender === "male" ? 0.92 : 1.0,
+      speechPitch: profile.basePitch,
+      speechRate: profile.baseRate,
     }));
+  };
+
+  const handleGenderChange = (gender: VoiceGender) => {
+    const mapped: VoiceProfileId = gender === "female" ? "female" : "ai-male";
+    handleProfileChange(mapped);
+  };
+
+  const handleToggleAutoPitchSpeed = (enabled: boolean) => {
+    saveAutoPitchSpeed(enabled);
+    setDraft((prev) => ({ ...prev, autoPitchSpeed: enabled }));
+  };
+
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = importFullBackupJson(text);
+      if (res.ok) {
+        setBackupNotice(`Restored ${res.count} items! Reloading...`);
+        window.setTimeout(() => window.location.reload(), 900);
+      } else {
+        setBackupNotice(res.error || "Invalid backup file.");
+      }
+    } catch {
+      setBackupNotice("Could not read backup file.");
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -139,36 +224,74 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-7">
-          {/* आवाज़ और Voice Gender सेटिंग्स */}
+          {/* आवाज़ और Voice Engine v4.1 */}
           <section className="space-y-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Volume2 className="w-4 h-4 text-cyan-400" />
-              <h3>वॉइस असिस्टेंट और आवाज़ (Hindi / English)</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Volume2 className="w-4 h-4 text-cyan-400" />
+                <h3>Voice Engine v4.1 (Hindi / English)</h3>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    speakWithStudioVoice({
+                      text:
+                        activeProfileId === "female"
+                          ? "नमस्ते! मैं Future Verse AI हूँ — यह प्राकृतिक महिला आवाज़ का टेस्ट है!"
+                          : activeProfileId === "alex"
+                          ? "नमस्ते! मैं Alex हूँ — यह गहरी सिनेमैटिक आवाज़ का टेस्ट है।"
+                          : "नमस्ते! मैं Future Verse AI हूँ — अरे कमाल है, यह फ्रेंडली AI Male आवाज़ का टेस्ट है!",
+                      settings: draft,
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] font-medium text-cyan-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Volume2 className="w-3 h-3" />
+                  <span>Test Voice</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stopStudioVoice()}
+                  className="px-2.5 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-[11px] font-medium text-rose-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Square className="w-3 h-3" />
+                  <span>Stop</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[#CBD5E1]">Voice Profile</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {VOICE_PROFILES.map((profile) => {
+                  const active = activeProfileId === profile.id;
+                  return (
+                    <button
+                      key={profile.id}
+                      type="button"
+                      onClick={() => handleProfileChange(profile.id)}
+                      className={`px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        active
+                          ? "bg-cyan-500/20 border-cyan-400 text-white shadow-md shadow-cyan-500/15"
+                          : "bg-[#070A12] border-white/[0.08] text-[#CBD5E1] hover:border-white/25"
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold truncate">{profile.label}</span>
+                      <span className="block text-[10px] font-mono text-[#94A3B8] mt-0.5">
+                        Pitch {profile.basePitch.toFixed(2)} · {profile.baseRate.toFixed(2)}x
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <label htmlFor="settings-voice-gender" className="block text-xs font-medium text-[#CBD5E1]">
-                    Voice Gender (आवाज़ का लिंग)
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      speakWithStudioVoice({
-                        text:
-                          draft.voiceGender === "male"
-                            ? "नमस्ते! मैं Future Verse AI हूँ — यह पुरुष आवाज़ का टेस्ट है।"
-                            : "नमस्ते! मैं Future Verse AI हूँ — यह महिला आवाज़ का टेस्ट है।",
-                        settings: draft,
-                      })
-                    }
-                    className="px-2 py-0.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] font-medium text-cyan-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                  >
-                    <Volume2 className="w-3 h-3" />
-                    <span>Test Voice</span>
-                  </button>
-                </div>
+                <label htmlFor="settings-voice-gender" className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                  Voice Gender (Fallback Sync)
+                </label>
                 <select
                   id="settings-voice-gender"
                   value={draft.voiceGender}
@@ -178,11 +301,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <option value="male">Male (पुरुष · गहरी आवाज़)</option>
                   <option value="female">Female (महिला)</option>
                 </select>
-                <p className="mt-1 text-[11px] text-[#64748B]">
-                  {draft.voiceGender === "male"
-                    ? "पुरुष आवाज़ न मिलने पर ऑटो डीप पिच 0.65 और गति 0.92x लागू होती है।"
-                    : "महिला आवाज़ के लिए प्राकृतिक पिच 1.05 और गति 1.0x सेट रहती है।"}
-                </p>
               </div>
 
               <div>
@@ -202,26 +320,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <div>
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <label htmlFor="settings-voice-select" className="block text-xs font-medium text-[#CBD5E1]">
-                  आवाज़ चुनें (Voice Selector)
-                </label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    speakWithStudioVoice({
-                      text:
-                        draft.voiceGender === "male"
-                          ? "नमस्ते! मैं Future Verse AI हूँ — यह आपकी गहरी और स्पष्ट पुरुष आवाज़ का टेस्ट है।"
-                          : "नमस्ते! मैं Future Verse AI हूँ — यह आपकी महिला आवाज़ का टेस्ट है।",
-                      settings: draft,
-                    })
-                  }
-                  className="text-[11px] font-medium text-cyan-300 hover:text-white cursor-pointer whitespace-nowrap"
-                >
-                  आवाज़ टेस्ट करें
-                </button>
-              </div>
+              <label htmlFor="settings-voice-select" className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                आवाज़ चुनें (Browser Voice Selector)
+              </label>
               <select
                 id="settings-voice-select"
                 value={draft.voiceName}
@@ -230,7 +331,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 <option value="">
                   {draft.voiceGender === "male"
-                    ? "ऑटो (पुरुष · hi-IN-Neural / Madhur / Hemant / Rishi)"
+                    ? "ऑटो (पुरुष · Madhur / Hemant / Rishi / Alex)"
                     : "ऑटो (महिला · Swara / Kalpana / Neerja)"}
                 </option>
                 {sortVoicesForSelector(voices, draft.voiceGender, draft.language).map((v) => (
@@ -241,48 +342,79 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </select>
               {voiceConfig.voice && (
                 <p className="mt-1 text-[11px] text-[#64748B] truncate">
-                  सक्रिय आवाज़: {voiceConfig.voice.name} ({voiceConfig.voice.lang}) · प्रभावी पिच{" "}
+                  सक्रिय आवाज़: {voiceConfig.voice.name} ({voiceConfig.voice.lang}) · पिच{" "}
                   {voiceConfig.pitch.toFixed(2)} · गति {voiceConfig.rate.toFixed(2)}x
-                  {voiceConfig.fallbackTuningActive ? " (ऑटो डीप ट्यूनिंग सक्रिय)" : ""}
+                  {voiceConfig.fallbackTuningActive ? " (ऑटो डीप ट्यूनिंग)" : ""}
                 </p>
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <div className="flex justify-between text-xs text-[#CBD5E1] mb-1.5">
-                  <span>बोलने की गति (Rate)</span>
-                  <span className="font-mono tabular-nums text-[#94A3B8]">
-                    {draft.speechRate.toFixed(2)}x
-                  </span>
+            {/* Auto Pitch & Speed Toggle */}
+            <div className="rounded-xl bg-[#070A12] border border-white/[0.08] p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white">Auto Pitch &amp; Speed (Mood-Reactive)</p>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    {autoPitchSpeed
+                      ? "Auto Pitch & Speed Active — replies adapt dynamically to jokes, action & serious explanations."
+                      : "Manual mode — drag sliders below to customize pitch and speed."}
+                  </p>
                 </div>
-                <input
-                  type="range"
-                  min={0.8}
-                  max={1.35}
-                  step={0.02}
-                  value={draft.speechRate}
-                  onChange={(e) => setDraft({ ...draft, speechRate: Number(e.target.value) })}
-                  className="w-full accent-cyan-400"
-                />
+                <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={autoPitchSpeed}
+                    onChange={(e) => handleToggleAutoPitchSpeed(e.target.checked)}
+                    className="w-4 h-4 accent-cyan-400"
+                  />
+                  <span className="text-[11px] font-mono text-cyan-300">
+                    {autoPitchSpeed ? "ON" : "OFF"}
+                  </span>
+                </label>
               </div>
 
-              <div>
-                <div className="flex justify-between text-xs text-[#CBD5E1] mb-1.5">
-                  <span>आवाज़ की गहराई / पिच (Pitch)</span>
-                  <span className="font-mono tabular-nums text-[#94A3B8]">
-                    {draft.speechPitch.toFixed(2)}
-                  </span>
+              <div
+                className={`grid grid-cols-1 sm:grid-cols-2 gap-4 transition-opacity ${
+                  autoPitchSpeed ? "opacity-45 pointer-events-none" : "opacity-100"
+                }`}
+              >
+                <div>
+                  <div className="flex justify-between text-xs text-[#CBD5E1] mb-1.5">
+                    <span>बोलने की गति (Rate)</span>
+                    <span className="font-mono tabular-nums text-[#94A3B8]">
+                      {draft.speechRate.toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.75}
+                    max={1.4}
+                    step={0.01}
+                    disabled={autoPitchSpeed}
+                    value={draft.speechRate}
+                    onChange={(e) => setDraft({ ...draft, speechRate: Number(e.target.value) })}
+                    className="w-full accent-cyan-400"
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={0.65}
-                  max={1.25}
-                  step={0.01}
-                  value={draft.speechPitch}
-                  onChange={(e) => setDraft({ ...draft, speechPitch: Number(e.target.value) })}
-                  className="w-full accent-cyan-400"
-                />
+
+                <div>
+                  <div className="flex justify-between text-xs text-[#CBD5E1] mb-1.5">
+                    <span>आवाज़ की गहराई / पिच (Pitch)</span>
+                    <span className="font-mono tabular-nums text-[#94A3B8]">
+                      {draft.speechPitch.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={1.35}
+                    step={0.01}
+                    disabled={autoPitchSpeed}
+                    value={draft.speechPitch}
+                    onChange={(e) => setDraft({ ...draft, speechPitch: Number(e.target.value) })}
+                    className="w-full accent-cyan-400"
+                  />
+                </div>
               </div>
             </div>
 
@@ -294,7 +426,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="w-4 h-4 accent-cyan-400"
               />
               <span className="text-sm text-[#CBD5E1]">
-                Future Verse AI के हर जवाब को अपने-आप बोलकर सुनाएँ
+                Future Verse AI के हर जवाब को अपने-आप बोलकर सुनाएँ (Auto-Speak)
               </span>
             </label>
           </section>
@@ -344,15 +476,96 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <hr className="border-white/[0.07]" />
 
-          {/* #28 UI Customization Panel (Theme, Font Size, Layout Density) */}
+          {/* #28 + v4.1 Pure-Symbol Logo, 3 Neon Palettes, Lite Mode & UI Customization */}
           <section className="space-y-4">
             <div className="flex items-center gap-2 text-sm font-semibold text-white">
               <Palette className="w-4 h-4 text-cyan-400" />
-              <h3>UI Customization</h3>
+              <h3>Logo, Neon Themes &amp; UI Customization</h3>
+            </div>
+
+            {/* Compact 2-Pill Logo Picker beside 3 Glowing Neon Color Dots */}
+            <div className="rounded-xl bg-[#070A12] border border-white/[0.08] p-3.5 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-[#CBD5E1]">AI Logo Style (Pure Symbol)</p>
+                <div className="inline-flex items-center gap-1.5 p-1 rounded-xl bg-black/45 border border-white/[0.08]">
+                  {(
+                    [
+                      { id: "infinity", label: "Infinity Prism" },
+                      { id: "star", label: "Quantum Star" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = logoVariant === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setLogoVariant(opt.id)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                          active
+                            ? "bg-white/12 text-white border border-cyan-400/55 shadow-sm"
+                            : "text-[#94A3B8] hover:text-white border border-transparent"
+                        }`}
+                      >
+                        <AILogo size={18} variant={opt.id} palette={neonPalette} state="idle" />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-[#CBD5E1]">Neon Color</p>
+                <div className="flex items-center gap-2.5">
+                  {NEON_PALETTES.map((pal) => {
+                    const active = neonPalette === pal.id;
+                    return (
+                      <button
+                        key={pal.id}
+                        type="button"
+                        title={pal.label}
+                        aria-label={`Neon theme ${pal.label}`}
+                        onClick={() => setNeonPalette(pal.id)}
+                        className={`w-8 h-8 rounded-full transition-transform cursor-pointer border-2 ${
+                          active ? "border-white scale-110 shadow-lg" : "border-white/20 hover:scale-105"
+                        }`}
+                        style={{
+                          background: pal.swatch,
+                          boxShadow: active ? `0 0 14px ${pal.colors[0]}` : undefined,
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Lite Mode (Battery Saver) Toggle */}
+            <div className="rounded-xl bg-[#070A12] border border-white/[0.08] p-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <BatteryCharging className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white">Lite Mode (Battery Saver)</p>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    Pauses background particles &amp; ambient logo animations for ultra-smooth 4GB RAM speed.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={toggleLiteMode}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer shrink-0 transition-colors ${
+                  liteMode
+                    ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                    : "bg-white/5 border-white/10 text-[#CBD5E1] hover:text-white"
+                }`}
+              >
+                {liteMode ? "ON" : "OFF"}
+              </button>
             </div>
 
             <div className="space-y-2">
-              <p className="text-xs font-medium text-[#CBD5E1]">Theme</p>
+              <p className="text-xs font-medium text-[#CBD5E1]">Base Surface Theme</p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 {STUDIO_THEMES.map((opt) => {
                   const active = theme === opt.id;
@@ -604,6 +817,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {isDevMode && <DevControlPanel />}
+          </section>
+
+          {/* Export / Import Full Backup (.json) */}
+          <section className="rounded-xl bg-[#070A12] border border-white/[0.08] p-4 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-white">
+              <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Full Data Backup (Chats, Templates, Favorites, Custom Agents &amp; Settings)</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  exportFullBackupJson();
+                  setBackupNotice("Full backup JSON downloaded!");
+                }}
+                className="px-3 py-2 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-xs font-medium text-cyan-100 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export Full Backup (.json)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => backupInputRef.current?.click()}
+                className="px-3 py-2 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 text-xs font-medium text-violet-100 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import Backup (.json)</span>
+              </button>
+              <input
+                ref={backupInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportBackup}
+                className="hidden"
+              />
+            </div>
+            {backupNotice && <p className="text-[11px] text-emerald-300">{backupNotice}</p>}
           </section>
 
           {/* बटन */}

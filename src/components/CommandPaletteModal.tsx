@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  BatteryCharging,
   Bot,
   Box,
   Brain,
@@ -9,12 +10,14 @@ import {
   FileText,
   History,
   Image as ImageIcon,
+  Languages,
   Lock,
   Moon,
   Palette,
   Search,
   Settings,
   Sparkles,
+  Star,
   Sun,
   TrendingUp,
   Trophy,
@@ -25,7 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { StudioTab } from "../types/studio";
-import { StudioColorMode } from "../utils/themeStore";
+import { LogoVariant, NeonPaletteId, StudioColorMode } from "../utils/themeStore";
 import { playUiClick } from "../utils/uiSound";
 import { ExtrasModalMode } from "./ChatExtrasModal";
 
@@ -43,6 +46,9 @@ interface CommandPaletteModalProps {
   isDevMode: boolean;
   colorMode: StudioColorMode;
   soundEnabled: boolean;
+  liteMode?: boolean;
+  logoVariant?: LogoVariant;
+  neonPalette?: NeonPaletteId;
   onClose: () => void;
   onSelectTab: (tab: StudioTab) => void;
   onOpenSettings: () => void;
@@ -50,6 +56,9 @@ interface CommandPaletteModalProps {
   onToggleColorMode: () => void;
   onCycleTheme: () => void;
   onToggleSound: () => void;
+  onToggleLiteMode?: () => void;
+  onToggleLogoVariant?: () => void;
+  onCycleNeonPalette?: () => void;
 }
 
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
@@ -57,6 +66,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   isDevMode,
   colorMode,
   soundEnabled,
+  liteMode = false,
+  logoVariant = "infinity",
+  neonPalette = "cyber-blue",
   onClose,
   onSelectTab,
   onOpenSettings,
@@ -64,6 +76,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onToggleColorMode,
   onCycleTheme,
   onToggleSound,
+  onToggleLiteMode,
+  onToggleLogoVariant,
+  onCycleNeonPalette,
 }) => {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -81,11 +96,27 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       },
       {
         id: "tab-agents",
-        label: "11 AI Agents Hub (Auto-Pilot)",
+        label: "15 AI Agents Studio (Ultra v2.0)",
         group: "Tools",
-        hint: "Run All Agents",
+        hint: "6-Step Pipeline",
         icon: Workflow,
         onSelect: () => onSelectTab("agents"),
+      },
+      {
+        id: "tab-translate",
+        label: "Smart Translator",
+        group: "Tools",
+        hint: "17+ Languages",
+        icon: Languages,
+        onSelect: () => onSelectTab("translate"),
+      },
+      {
+        id: "tab-favorites",
+        label: "Favorites Vault (Starred)",
+        group: "Tools",
+        hint: "Saved Replies",
+        icon: Star,
+        onSelect: () => onSelectTab("favorites"),
       },
       {
         id: "tab-creator",
@@ -196,7 +227,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       },
       {
         id: "act-whatsnew",
-        label: "What's New in v3.0",
+        label: "What's New in v4.1 Ultra",
         group: "Quick Actions",
         icon: Sparkles,
         onSelect: () => onOpenExtras("whatsnew"),
@@ -216,9 +247,48 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         icon: colorMode === "dark" ? Sun : Moon,
         onSelect: onToggleColorMode,
       },
+      ...(onCycleNeonPalette
+        ? [
+            {
+              id: "pref-neon",
+              label: "Cycle Neon Color Theme",
+              group: "Preferences" as const,
+              hint: neonPalette,
+              icon: Palette,
+              onSelect: onCycleNeonPalette,
+            },
+          ]
+        : []),
+      ...(onToggleLogoVariant
+        ? [
+            {
+              id: "pref-logo",
+              label:
+                logoVariant === "infinity"
+                  ? "Switch Logo to Quantum Star"
+                  : "Switch Logo to Infinity Prism",
+              group: "Preferences" as const,
+              hint: "Pure Symbol",
+              icon: Sparkles,
+              onSelect: onToggleLogoVariant,
+            },
+          ]
+        : []),
+      ...(onToggleLiteMode
+        ? [
+            {
+              id: "pref-lite",
+              label: liteMode ? "Disable Lite Mode (Battery Saver)" : "Enable Lite Mode (Battery Saver)",
+              group: "Preferences" as const,
+              hint: liteMode ? "ON" : "OFF",
+              icon: BatteryCharging,
+              onSelect: onToggleLiteMode,
+            },
+          ]
+        : []),
       {
         id: "pref-theme",
-        label: "Cycle RGB Accent Theme",
+        label: "Cycle Base Surface Theme",
         group: "Preferences",
         icon: Palette,
         onSelect: onCycleTheme,
@@ -236,12 +306,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       isDevMode,
       colorMode,
       soundEnabled,
+      liteMode,
+      logoVariant,
+      neonPalette,
       onSelectTab,
       onOpenSettings,
       onOpenExtras,
       onToggleColorMode,
       onCycleTheme,
       onToggleSound,
+      onToggleLiteMode,
+      onToggleLogoVariant,
+      onCycleNeonPalette,
     ]
   );
 

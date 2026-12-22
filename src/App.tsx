@@ -9,6 +9,7 @@ import {
   FileText,
   History,
   Image as ImageIcon,
+  Languages,
   Lock,
   Megaphone,
   Menu,
@@ -17,6 +18,7 @@ import {
   Search,
   Settings as SettingsIcon,
   Sparkles,
+  Star,
   Sun,
   TrendingUp,
   Trophy,
@@ -90,6 +92,8 @@ import { HistoryView } from "./components/HistoryView";
 import { CodeStudioView } from "./components/CodeStudioView";
 import { CreatorToolsHubView } from "./components/CreatorToolsHubView";
 import { AgentsHubView } from "./components/AgentsHubView";
+import { SmartTranslatorView } from "./components/SmartTranslatorView";
+import { FavoritesVaultView } from "./components/FavoritesVaultView";
 import { CommandPaletteModal } from "./components/CommandPaletteModal";
 import { ParticleBackground, SectionCurveDivider } from "./components/ParticleBackground";
 import { ChatExtrasModal, ExtrasModalMode } from "./components/ChatExtrasModal";
@@ -99,9 +103,10 @@ import { OfflineIndicator } from "./components/OfflineIndicator";
 import { PWAInstallButton } from "./components/PWAInstallButton";
 import { useLiveDevConfig } from "./utils/devConfigStore";
 import { useDailyUsage } from "./utils/usageLimits";
-import { STUDIO_THEMES, useStudioTheme } from "./utils/themeStore";
+import { NEON_PALETTES, STUDIO_THEMES, useStudioTheme } from "./utils/themeStore";
 import { playUiClick, useUiSound } from "./utils/uiSound";
 import { videoPackageTo4DScenes } from "./utils/videoIntent";
+import { hasSeenV41Changelog, markV41ChangelogSeen } from "./utils/workspaceStore";
 
 const NAV_ITEMS: Array<{
   id: StudioTab;
@@ -110,7 +115,9 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "assistant", label: "Future Verse AI", shortLabel: "Chat", icon: Bot },
-  { id: "agents", label: "11 AI Agents Hub", shortLabel: "Agents", icon: Workflow },
+  { id: "agents", label: "15 AI Agents Studio", shortLabel: "Agents", icon: Workflow },
+  { id: "translate", label: "Smart Translator", shortLabel: "Translate", icon: Languages },
+  { id: "favorites", label: "Favorites Vault", shortLabel: "Saved", icon: Star },
   { id: "code", label: "Code Studio", shortLabel: "Code", icon: Code2 },
   { id: "scene4d", label: "3D/4D Studio", shortLabel: "3D/4D", icon: Box },
   { id: "photo", label: "Photo Generator", shortLabel: "Photo", icon: Wand2 },
@@ -130,7 +137,18 @@ const MOBILE_BOTTOM_TABS: StudioTab[] = ["assistant", "agents", "scene4d", "phot
 export default function App() {
   const { isDevMode } = useDailyUsage();
   const { config: liveDevConfig } = useLiveDevConfig();
-  const { theme, cycleTheme, colorMode, toggleColorMode } = useStudioTheme();
+  const {
+    theme,
+    cycleTheme,
+    colorMode,
+    toggleColorMode,
+    logoVariant,
+    setLogoVariant,
+    neonPalette,
+    setNeonPalette,
+    liteMode,
+    toggleLiteMode,
+  } = useStudioTheme();
   const { soundEnabled, toggleSound } = useUiSound();
   const activeThemeMeta = STUDIO_THEMES.find((t) => t.id === theme) || STUDIO_THEMES[0];
   const [settings, setSettings] = useState<StudioSettings>(() => loadStudioSettings());
@@ -141,6 +159,17 @@ export default function App() {
   const [assistantSpeaking, setAssistantSpeaking] = useState<boolean>(false);
   const [extrasModal, setExtrasModal] = useState<ExtrasModalMode>(null);
   const [dismissedBanner, setDismissedBanner] = useState<string>("");
+  const [translateSeedText, setTranslateSeedText] = useState<string>("");
+
+  // Show dismissible What's New v4.1 Ultra popup once per user
+  useEffect(() => {
+    if (!hasSeenV41Changelog()) {
+      const t = window.setTimeout(() => {
+        setExtrasModal("whatsnew");
+      }, 600);
+      return () => window.clearTimeout(t);
+    }
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -712,12 +741,12 @@ export default function App() {
                 playUiClick();
                 setExtrasModal("whatsnew");
               }}
-              title="What's New in Future Verse AI v3.0"
-              aria-label="What's New v3.0"
+              title="What's New in Future Verse AI v4.1 Ultra"
+              aria-label="What's New v4.1 Ultra"
               className="hidden md:inline-flex px-2.5 py-1.5 rounded-xl bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/35 text-[11px] font-medium text-fuchsia-700 dark:text-fuchsia-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer items-center gap-1 fv-tactile"
             >
               <Sparkles className="w-3.5 h-3.5 text-fuchsia-500 dark:text-fuchsia-300" />
-              <span>v3.0</span>
+              <span>v4.1 Ultra</span>
             </button>
             <button
               type="button"
@@ -782,6 +811,10 @@ export default function App() {
               onSaveHistory={handleAddHistory}
               onOpenExtras={setExtrasModal}
               onSpeakingChange={setAssistantSpeaking}
+              onTranslateText={(txt) => {
+                setTranslateSeedText(txt);
+                setActiveTab("translate");
+              }}
             />
           )}
 
@@ -792,8 +825,27 @@ export default function App() {
               niche={settings.channelNiche}
               memoryVault={memoryVault}
               onSaveHistory={handleAddHistory}
+              onSendToThumbnail={(headline, subline, previewTitle) => {
+                setThumbnailConfig((prev) => ({
+                  ...prev,
+                  headline,
+                  subline,
+                  previewTitle,
+                }));
+                setActiveTab("thumbnail");
+              }}
             />
           )}
+
+          {activeTab === "translate" && (
+            <SmartTranslatorView
+              settings={settings}
+              memoryVault={memoryVault}
+              initialText={translateSeedText}
+            />
+          )}
+
+          {activeTab === "favorites" && <FavoritesVaultView />}
 
           {activeTab === "code" && (
             isDevMode ? (
@@ -970,7 +1022,12 @@ export default function App() {
       <ChatExtrasModal
         mode={extrasModal}
         language={settings.language}
-        onClose={() => setExtrasModal(null)}
+        onClose={() => {
+          if (extrasModal === "whatsnew") {
+            markV41ChangelogSeen();
+          }
+          setExtrasModal(null);
+        }}
       />
 
       <CommandPaletteModal
@@ -978,6 +1035,9 @@ export default function App() {
         isDevMode={isDevMode}
         colorMode={colorMode}
         soundEnabled={soundEnabled}
+        liteMode={liteMode}
+        logoVariant={logoVariant}
+        neonPalette={neonPalette}
         onClose={() => setCommandOpen(false)}
         onSelectTab={(tab) => setActiveTab(tab)}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -985,6 +1045,12 @@ export default function App() {
         onToggleColorMode={toggleColorMode}
         onCycleTheme={cycleTheme}
         onToggleSound={toggleSound}
+        onToggleLiteMode={toggleLiteMode}
+        onToggleLogoVariant={() => setLogoVariant(logoVariant === "infinity" ? "star" : "infinity")}
+        onCycleNeonPalette={() => {
+          const idx = NEON_PALETTES.findIndex((p) => p.id === neonPalette);
+          setNeonPalette(NEON_PALETTES[(idx + 1) % NEON_PALETTES.length].id);
+        }}
       />
 
       <OfflineIndicator />

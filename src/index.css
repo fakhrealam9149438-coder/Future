@@ -507,3 +507,94 @@ html[data-fv-density="compact"] .fv-chat-bubble {
   will-change: transform, opacity;
   animation: fv-particle-drift var(--fv-p-dur, 14s) ease-in-out infinite;
 }
+
+/* 3 Selectable Neon Color Themes (v4.1 Ultra) */
+html[data-fv-palette="cyber-blue"] {
+  --fv-accent-1: #00f5ff;
+  --fv-accent-2: #8b5cf6;
+  --fv-accent-3: #ec4899;
+  --fv-accent-4: #10b981;
+  --fv-glow-a: rgba(0, 245, 255, 0.18);
+  --fv-glow-b: rgba(139, 92, 246, 0.16);
+}
+
+html[data-fv-palette="royal-gold"] {
+  --fv-accent-1: #ffd700;
+  --fv-accent-2: #ff9900;
+  --fv-accent-3: #fff3b0;
+  --fv-accent-4: #f59e0b;
+  --fv-glow-a: rgba(255, 215, 0, 0.18);
+  --fv-glow-b: rgba(255, 153, 0, 0.16);
+}
+
+html[data-fv-palette="neon-red"] {
+  --fv-accent-1: #ff1744;
+  --fv-accent-2: #ff5252;
+  --fv-accent-3: #ff9100;
+  --fv-accent-4: #fb7185;
+  --fv-glow-a: rgba(255, 23, 68, 0.18);
+  --fv-glow-b: rgba(255, 145, 0, 0.16);
+}
+
+/* Pure-Symbol AI Logo State-Reactive Mood Ring Animations */
+@keyframes fv-logo-breathe-kf {
+  0%, 100% {
+    filter: drop-shadow(0 0 6px var(--fv-glow-a));
+    transform: scale(1);
+  }
+  50% {
+    filter: drop-shadow(0 0 14px var(--fv-glow-b));
+    transform: scale(1.03);
+  }
+}
+
+@keyframes fv-logo-speak-ring-kf {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+.fv-logo-breathe {
+  animation: fv-logo-breathe-kf 3.2s ease-in-out infinite;
+}
+
+.fv-logo-think {
+  animation: fv-think-pulse 1.25s ease-in-out infinite;
+}
+
+.fv-logo-speak {
+  animation: fv-talk-glow 0.7s ease-in-out infinite;
+}
+
+.fv-logo-speak-ring {
+  border: 2px solid var(--fv-accent-1);
+  animation: fv-logo-speak-ring-kf 1.1s ease-out infinite;
+}
+
+.fv-logo-error {
+  filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.6));
+}
+
+/* Lite Mode (Battery Saver): pauses particles & decorative animations for 4GB RAM Android */
+html[data-fv-lite="true"] .fv-particle-dot {
+  display: none !important;
+}
+
+html[data-fv-lite="true"] .fv-rgb-strip,
+html[data-fv-lite="true"] .fv-glass::before,
+html[data-fv-lite="true"] .fv-rgb-ring,
+html[data-fv-lite="true"] .fv-logo-breathe,
+html[data-fv-lite="true"] .fv-logo-think,
+html[data-fv-lite="true"] .fv-logo-speak,
+html[data-fv-lite="true"] .fv-logo-speak-ring,
+html[data-fv-lite="true"] .fv-orbit-spin,
+html[data-fv-lite="true"] .fv-orbit-spin-med,
+html[data-fv-lite="true"] .fv-orbit-spin-fast,
+html[data-fv-lite="true"] .fv-orbit-spin-rev {
+  animation: none !important;
+}

@@ -2,8 +2,11 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Compass,
+  Folder,
   Globe,
+  Languages,
   Share2,
+  Star,
   Swords,
   ArrowRight,
   Box,
@@ -32,12 +35,14 @@ import {
   UserCheck,
   Volume2,
   VolumeX,
+  Wand2,
   X,
   Youtube,
 } from "lucide-react";
 import {
   AssistantAction,
   ChatAttachment,
+  ChatFolderId,
   ChatMessage,
   ChatModelId,
   ChatPersonaId,
@@ -89,6 +94,7 @@ import { useSpeechToText } from "../utils/speechToText";
 import { playUiClick, playUiSuccess } from "../utils/uiSound";
 import { useDailyUsage } from "../utils/usageLimits";
 import { detectPhotoIntent, detectVideoIntent } from "../utils/videoIntent";
+import { useWorkspaceStore } from "../utils/workspaceStore";
 import { CodeBlockWithPlayground } from "./CodeBlockWithPlayground";
 import { CompanionFace } from "./CompanionFace";
 import { FutureVerseAvatar } from "./FutureVerseAvatar";
@@ -107,6 +113,7 @@ interface VoiceAssistantViewProps {
   onExecuteAction: (action: AssistantAction) => void;
   onSaveHistory?: (entry: Omit<HistoryItem, "id" | "createdAt">) => void;
   onSpeakingChange?: (speaking: boolean) => void;
+  onTranslateText?: (text: string) => void;
 }
 
 interface SpeechRecognitionEventLike {
@@ -232,9 +239,17 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
   onExecuteAction,
   onSaveHistory,
   onSpeakingChange,
+  onTranslateText,
 }) => {
   const { isDevMode } = useDailyUsage();
   const { config: liveConfig } = useLiveDevConfig();
+  const { templates, favorites, addTemplate, deleteTemplate, toggleFavorite } = useWorkspaceStore();
+
+  const [folderFilter, setFolderFilter] = useState<ChatFolderId | "all">("all");
+  const [addingTemplate, setAddingTemplate] = useState(false);
+  const [tplLabel, setTplLabel] = useState("");
+  const [tplPrompt, setTplPrompt] = useState("");
+  const [improvingPrompt, setImprovingPrompt] = useState(false);
 
   // Multi-session Chat History (localStorage)
   const [sessions, setSessions] = useState<ChatSession[]>(() =>
@@ -1036,6 +1051,52 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
     }
   };
 
+  const handleRewriteReplyInLang = (msgIndex: number, targetLang: StudioLanguage) => {
+    if (isThinking) return;
+    const prompt = findPrecedingUserPrompt(msgIndex);
+    const replyText = messages[msgIndex]?.text || "";
+    if (!prompt && !replyText) return;
+    playUiClick();
+    onChangeLanguage(targetLang);
+    void sendMessage(
+      `Rewrite the following answer cleanly in ${targetLang} (keep every helpful detail):\n\n${replyText}`,
+      { skipUserBubble: true }
+    );
+  };
+
+  const handleMagicImprovePrompt = async () => {
+    const raw = inputText.trim();
+    if (!raw || improvingPrompt || isThinking) return;
+    playUiClick();
+    setImprovingPrompt(true);
+    try {
+      const res = await askFutureVerseAssistant({
+        message: `Rewrite this rough prompt into ONE sharp, detailed, high-quality AI prompt that produces amazing results. Return ONLY the improved prompt text with no quotes or preamble:\n\n${raw}`,
+        language: settings.language,
+        channelName: settings.channelName,
+        niche: settings.channelNiche,
+        history: [],
+        memoryVault,
+      });
+      if (res.reply?.trim()) {
+        setInputText(res.reply.trim());
+        promptInputRef.current?.focus();
+      }
+    } catch {
+      // keep original text silently
+    } finally {
+      setImprovingPrompt(false);
+    }
+  };
+
+  const handleSetSessionFolder = (sessionId: string, folder: ChatFolderId) => {
+    setSessions((prev) => {
+      const next = prev.map((s) => (s.id === sessionId ? { ...s, folder } : s));
+      saveChatSessions(next);
+      return next;
+    });
+  };
+
   const toggleListening = () => {
     setErrorMsg("");
     if (isListening) {
@@ -1389,40 +1450,78 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
                 <span>+ New Chat</span>
               </button>
 
+              {/* Chat Folders Filter */}
+              <div className="flex flex-wrap gap-1">
+                {(["all", "YouTube", "Coding", "Study", "General"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setFolderFilter(f)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-medium border cursor-pointer flex items-center gap-1 ${
+                      folderFilter === f
+                        ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
+                        : "bg-white/[0.03] border-white/[0.08] text-[#94A3B8] hover:text-white"
+                    }`}
+                  >
+                    {f !== "all" && <Folder className="w-2.5 h-2.5" />}
+                    <span>{f === "all" ? "All" : f}</span>
+                  </button>
+                ))}
+              </div>
+
               <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
-                {sessions.map((sess) => {
-                  const active = sess.id === activeSessionId;
-                  return (
-                    <div
-                      key={sess.id}
-                      className={`group flex items-center gap-1.5 p-2 rounded-lg border transition-colors ${
-                        active
-                          ? "bg-cyan-500/15 border-cyan-400/40 text-white"
-                          : "bg-white/[0.02] border-transparent text-[#CBD5E1] hover:bg-white/[0.05]"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveSessionId(sess.id);
-                          setHistorySidebarOpen(false);
-                        }}
-                        className="flex-1 min-w-0 text-left text-xs truncate cursor-pointer"
+                {sessions
+                  .filter((sess) =>
+                    folderFilter === "all" ? true : (sess.folder || "General") === folderFilter
+                  )
+                  .map((sess) => {
+                    const active = sess.id === activeSessionId;
+                    return (
+                      <div
+                        key={sess.id}
+                        className={`group rounded-lg border transition-colors p-2 space-y-1 ${
+                          active
+                            ? "bg-cyan-500/15 border-cyan-400/40 text-white"
+                            : "bg-white/[0.02] border-transparent text-[#CBD5E1] hover:bg-white/[0.05]"
+                        }`}
                       >
-                        {sess.title}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSession(sess.id)}
-                        title="Delete chat"
-                        aria-label="Delete chat"
-                        className="p-1 text-[#64748B] hover:text-rose-300 shrink-0 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                  );
-                })}
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveSessionId(sess.id);
+                              setHistorySidebarOpen(false);
+                            }}
+                            className="flex-1 min-w-0 text-left text-xs truncate cursor-pointer"
+                          >
+                            {sess.title}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSession(sess.id)}
+                            title="Delete chat"
+                            aria-label="Delete chat"
+                            className="p-1 text-[#64748B] hover:text-rose-300 shrink-0 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <select
+                            aria-label="Chat folder"
+                            value={sess.folder || "General"}
+                            onChange={(e) => handleSetSessionFolder(sess.id, e.target.value as ChatFolderId)}
+                            className="bg-black/40 border border-white/10 rounded px-1.5 py-0.5 text-[9px] text-[#94A3B8] focus:outline-none"
+                          >
+                            <option value="General">General</option>
+                            <option value="YouTube">YouTube</option>
+                            <option value="Coding">Coding</option>
+                            <option value="Study">Study</option>
+                          </select>
+                        </div>
+                      </div>
+                    );
+                  })}
               </div>
 
               <button
@@ -1953,6 +2052,56 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
 
                       <button
                         type="button"
+                        onClick={() => {
+                          playUiClick();
+                          toggleFavorite(msg.text, activeSession?.title || "Chat Reply");
+                        }}
+                        title="Star / Save to Favorites Vault"
+                        className={`px-2 py-0.5 rounded-md border text-[10px] font-medium flex items-center gap-1 cursor-pointer transition-colors ${
+                          favorites.some((f) => f.text === msg.text.trim())
+                            ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                            : "bg-white/[0.04] hover:bg-amber-500/12 border-white/[0.08] text-[#CBD5E1] hover:text-amber-200"
+                        }`}
+                      >
+                        <Star
+                          className={`w-2.5 h-2.5 ${
+                            favorites.some((f) => f.text === msg.text.trim()) ? "fill-amber-300 text-amber-300" : ""
+                          }`}
+                        />
+                        <span>{favorites.some((f) => f.text === msg.text.trim()) ? "Saved" : "Star"}</span>
+                      </button>
+
+                      {onTranslateText && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playUiClick();
+                            onTranslateText(msg.text);
+                          }}
+                          className="px-2 py-0.5 rounded-md bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-400/30 text-[10px] font-medium text-cyan-200 flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <Languages className="w-2.5 h-2.5" />
+                          <span>Translate</span>
+                        </button>
+                      )}
+
+                      {/* Instant Language Switcher */}
+                      <div className="inline-flex items-center rounded-md border border-white/[0.08] bg-black/30 overflow-hidden">
+                        {(["Hindi", "Hinglish", "English"] as const).map((lng) => (
+                          <button
+                            key={lng}
+                            type="button"
+                            disabled={isThinking}
+                            onClick={() => handleRewriteReplyInLang(msgIdx, lng)}
+                            className="px-1.5 py-0.5 text-[9.5px] font-medium text-[#CBD5E1] hover:bg-cyan-500/20 hover:text-white cursor-pointer disabled:opacity-40"
+                          >
+                            {lng === "Hindi" ? "हिंदी" : lng}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
                         disabled={sharingMsgId === msg.id}
                         onClick={async () => {
                           setSharingMsgId(msg.id);
@@ -2198,6 +2347,74 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
             className="hidden"
           />
 
+          {/* Quick Prompts / Saved Templates Bar */}
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {templates.map((tpl) => (
+                <div key={tpl.id} className="inline-flex items-center shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiClick();
+                      setInputText(tpl.prompt);
+                      promptInputRef.current?.focus();
+                    }}
+                    className="px-2 py-0.5 rounded-l-md bg-violet-500/12 hover:bg-violet-500/25 border border-violet-400/30 text-[10px] font-medium text-violet-200 whitespace-nowrap cursor-pointer"
+                  >
+                    {tpl.label}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteTemplate(tpl.id)}
+                    aria-label={`Remove ${tpl.label}`}
+                    className="px-1 py-0.5 rounded-r-md bg-violet-500/12 hover:bg-rose-500/25 border border-l-0 border-violet-400/30 text-[10px] text-violet-300 hover:text-rose-200 cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => setAddingTemplate((v) => !v)}
+                className="px-2 py-0.5 rounded-md bg-white/[0.04] hover:bg-cyan-500/15 border border-dashed border-white/20 text-[10px] font-medium text-[#CBD5E1] hover:text-cyan-200 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                + Add Template
+              </button>
+            </div>
+            {addingTemplate && (
+              <div className="rounded-lg bg-[#060A14] border border-cyan-400/30 p-2 flex flex-wrap gap-1.5">
+                <input
+                  type="text"
+                  value={tplLabel}
+                  onChange={(e) => setTplLabel(e.target.value)}
+                  placeholder="Short name"
+                  className="w-28 px-2 py-1 rounded bg-black/50 border border-white/10 text-[11px] text-white focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={tplPrompt}
+                  onChange={(e) => setTplPrompt(e.target.value)}
+                  placeholder="Prompt text..."
+                  className="flex-1 min-w-[140px] px-2 py-1 rounded bg-black/50 border border-white/10 text-[11px] text-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tplLabel.trim() && tplPrompt.trim()) {
+                      addTemplate(tplLabel, tplPrompt);
+                      setTplLabel("");
+                      setTplPrompt("");
+                      setAddingTemplate(false);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded bg-cyan-500 text-slate-950 text-[10px] font-bold cursor-pointer"
+                >
+                  Save
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* AI-Native Prompt Bar Action Chips */}
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
             {[
@@ -2205,6 +2422,7 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
               { label: "3D Scene", prefix: "Google Flow / Veo 3.1 3D scene prompts banao: " },
               { label: "Code", prefix: "Single-file HTML/CSS/JS code banao: " },
               { label: "Recap", prefix: "Suspenseful movie recap script likho: " },
+              { label: "Translate", prefix: "Ise Hindi aur English mein cleanly translate karo: " },
               { label: "Idea", prefix: "5 viral YouTube video ideas do niche: " },
             ].map((chip) => (
               <button
@@ -2254,6 +2472,17 @@ export const VoiceAssistantView: React.FC<VoiceAssistantViewProps> = ({
               placeholder={attachment ? "Photo/PDF ke baare mein puchho..." : "Kuch bhi puchho..."}
               className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-[#060A14] border border-white/[0.1] text-sm text-white placeholder:text-[#64748B] focus:border-cyan-400 focus:outline-none"
             />
+
+            <button
+              type="button"
+              onClick={() => void handleMagicImprovePrompt()}
+              disabled={!inputText.trim() || improvingPrompt || isThinking}
+              title="Magic Prompt Improver — rewrite draft into a sharp prompt"
+              aria-label="Improve prompt"
+              className="p-2.5 rounded-xl bg-[#060A14] border border-violet-400/35 hover:border-violet-400 text-violet-300 hover:text-white transition-colors cursor-pointer shrink-0 disabled:opacity-40 fv-tactile"
+            >
+              <Wand2 className={`w-4 h-4 ${improvingPrompt ? "animate-spin" : ""}`} />
+            </button>
 
             <button
               type="button"

@@ -1,4 +1,4 @@
-export type StudioTab = "assistant" | "agents" | "code" | "photo" | "seo" | "creator" | "metadata" | "video" | "scene4d" | "thumbnail" | "history" | "planner" | "memory";
+export type StudioTab = "assistant" | "agents" | "translate" | "favorites" | "code" | "photo" | "seo" | "creator" | "metadata" | "video" | "scene4d" | "thumbnail" | "history" | "planner" | "memory";
 
 export type CodeLanguageId =
   | "auto"
@@ -22,6 +22,10 @@ export interface CodeStudioResult {
 }
 
 export type VoiceGender = "male" | "female";
+
+export type VoiceProfileId = "ai-male" | "alex" | "female";
+
+export type ChatFolderId = "YouTube" | "Coding" | "Study" | "General";
 
 export type VoiceEffectId = "normal" | "robot" | "studio" | "radio" | "deep-bass";
 
@@ -138,6 +142,7 @@ export interface ChatSession {
   title: string;
   messages: ChatMessage[];
   updatedAt: string;
+  folder?: ChatFolderId;
 }
 
 export interface ChatAttachment {
@@ -181,6 +186,8 @@ export type CompanionMood = "neutral" | "happy" | "excited" | "focused" | "liste
 export interface StudioSettings {
   language: StudioLanguage;
   voiceGender: VoiceGender;
+  voiceProfile?: VoiceProfileId;
+  autoPitchSpeed?: boolean;
   voiceName: string;
   speechRate: number;
   speechPitch: number;

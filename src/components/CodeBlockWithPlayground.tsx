@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Check, Copy, Play, X } from "lucide-react";
+import { Check, Copy, Download, Play, X } from "lucide-react";
 
 interface CodeBlockWithPlaygroundProps {
   text: string;
@@ -74,6 +74,35 @@ export const CodeBlockWithPlayground: React.FC<CodeBlockWithPlaygroundProps> = (
     }
   };
 
+  const handleDownload = (lang: string, code: string) => {
+    const extMap: Record<string, string> = {
+      html: "html",
+      htm: "html",
+      css: "css",
+      js: "js",
+      javascript: "js",
+      ts: "ts",
+      typescript: "ts",
+      tsx: "tsx",
+      jsx: "jsx",
+      py: "py",
+      python: "py",
+      json: "json",
+      sql: "sql",
+      md: "md",
+    };
+    const ext = extMap[lang] || "txt";
+    const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `future-verse-code.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-2.5 whitespace-pre-wrap break-words">
       {segments.map((seg, idx) => {
@@ -127,6 +156,15 @@ export const CodeBlockWithPlayground: React.FC<CodeBlockWithPlaygroundProps> = (
                       <span>Copy</span>
                     </>
                   )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownload(seg.lang, seg.content)}
+                  title="Download code file"
+                  className="px-2 py-0.5 rounded-md bg-white/5 hover:bg-cyan-500/20 border border-white/10 text-[10px] text-cyan-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Save</span>
                 </button>
               </div>
             </div>

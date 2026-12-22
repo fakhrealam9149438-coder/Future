@@ -9,6 +9,36 @@ export type StudioThemeId =
 export type StudioColorMode = "dark" | "light";
 export type StudioFontSize = "small" | "medium" | "large";
 export type StudioDensity = "compact" | "comfortable";
+export type LogoVariant = "infinity" | "star";
+export type NeonPaletteId = "cyber-blue" | "royal-gold" | "neon-red";
+
+export interface NeonPaletteOption {
+  id: NeonPaletteId;
+  label: string;
+  swatch: string;
+  colors: [string, string, string];
+}
+
+export const NEON_PALETTES: NeonPaletteOption[] = [
+  {
+    id: "cyber-blue",
+    label: "Cyber Blue",
+    swatch: "linear-gradient(135deg, #00F5FF, #8B5CF6, #EC4899)",
+    colors: ["#00F5FF", "#8B5CF6", "#EC4899"],
+  },
+  {
+    id: "royal-gold",
+    label: "Royal Gold",
+    swatch: "linear-gradient(135deg, #FFD700, #FF9900, #FFF3B0)",
+    colors: ["#FFD700", "#FF9900", "#FFF3B0"],
+  },
+  {
+    id: "neon-red",
+    label: "Neon Red",
+    swatch: "linear-gradient(135deg, #FF1744, #FF5252, #FF9100)",
+    colors: ["#FF1744", "#FF5252", "#FF9100"],
+  },
+];
 
 export interface StudioThemeOption {
   id: StudioThemeId;
@@ -20,7 +50,7 @@ export const STUDIO_THEMES: StudioThemeOption[] = [
   {
     id: "rgb-neon-dark",
     label: "RGB Neon Dark",
-    swatch: "linear-gradient(135deg, #22d3ee, #a855f7, #ec4899, #10b981)",
+    swatch: "linear-gradient(135deg, #00F5FF, #8B5CF6, #EC4899, #10b981)",
   },
   {
     id: "classic-dark-glass",
@@ -54,6 +84,9 @@ const THEME_STORAGE_KEY = "future_verse_theme";
 const COLOR_MODE_KEY = "future_verse_color_mode";
 const FONT_STORAGE_KEY = "future_verse_font_size";
 const DENSITY_STORAGE_KEY = "future_verse_density";
+const LOGO_VARIANT_KEY = "fv_logo_variant";
+const NEON_PALETTE_KEY = "fv_neon_palette";
+const LITE_MODE_KEY = "fv_lite_mode";
 const UI_PREF_EVENT = "fv-theme-changed";
 
 function mapLegacyTheme(raw: string | null): StudioThemeId {
@@ -70,6 +103,73 @@ function mapLegacyTheme(raw: string | null): StudioThemeId {
   if (raw === "cyber-cyan") return "ocean-blue";
   if (raw === "neon-purple") return "sunset-glow";
   return "rgb-neon-dark";
+}
+
+export function loadLogoVariant(): LogoVariant {
+  try {
+    const raw = localStorage.getItem(LOGO_VARIANT_KEY);
+    if (raw === "infinity" || raw === "star") return raw;
+  } catch {
+    // ignore
+  }
+  return "infinity";
+}
+
+export function applyLogoVariant(variant: LogoVariant): void {
+  try {
+    localStorage.setItem(LOGO_VARIANT_KEY, variant);
+  } catch {
+    // ignore
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(UI_PREF_EVENT));
+  }
+}
+
+export function loadNeonPalette(): NeonPaletteId {
+  try {
+    const raw = localStorage.getItem(NEON_PALETTE_KEY);
+    if (raw === "cyber-blue" || raw === "royal-gold" || raw === "neon-red") return raw;
+  } catch {
+    // ignore
+  }
+  return "cyber-blue";
+}
+
+export function applyNeonPalette(palette: NeonPaletteId): void {
+  try {
+    localStorage.setItem(NEON_PALETTE_KEY, palette);
+  } catch {
+    // ignore
+  }
+  if (typeof document !== "undefined") {
+    document.documentElement.setAttribute("data-fv-palette", palette);
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(UI_PREF_EVENT));
+  }
+}
+
+export function loadLiteMode(): boolean {
+  try {
+    return localStorage.getItem(LITE_MODE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function applyLiteMode(lite: boolean): void {
+  try {
+    localStorage.setItem(LITE_MODE_KEY, String(lite));
+  } catch {
+    // ignore
+  }
+  if (typeof document !== "undefined") {
+    document.documentElement.setAttribute("data-fv-lite", String(lite));
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(UI_PREF_EVENT));
+  }
 }
 
 export function loadStudioColorMode(): StudioColorMode {
@@ -176,10 +276,21 @@ export function useStudioTheme() {
   const [colorMode, setColorModeState] = useState<StudioColorMode>(() => loadStudioColorMode());
   const [fontSize, setFontSizeState] = useState<StudioFontSize>(() => loadStudioFontSize());
   const [density, setDensityState] = useState<StudioDensity>(() => loadStudioDensity());
+  const [logoVariant, setLogoVariantState] = useState<LogoVariant>(() => loadLogoVariant());
+  const [neonPalette, setNeonPaletteState] = useState<NeonPaletteId>(() => loadNeonPalette());
+  const [liteMode, setLiteModeState] = useState<boolean>(() => loadLiteMode());
 
   useEffect(() => {
     document.documentElement.setAttribute("data-fv-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-fv-palette", neonPalette);
+  }, [neonPalette]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-fv-lite", String(liteMode));
+  }, [liteMode]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-fv-mode", colorMode);
@@ -204,6 +315,9 @@ export function useStudioTheme() {
       setColorModeState(loadStudioColorMode());
       setFontSizeState(loadStudioFontSize());
       setDensityState(loadStudioDensity());
+      setLogoVariantState(loadLogoVariant());
+      setNeonPaletteState(loadNeonPalette());
+      setLiteModeState(loadLiteMode());
     };
     window.addEventListener(UI_PREF_EVENT, sync);
     window.addEventListener("storage", sync);
@@ -237,6 +351,25 @@ export function useStudioTheme() {
     setDensityState(next);
   };
 
+  const setLogoVariant = (next: LogoVariant) => {
+    applyLogoVariant(next);
+    setLogoVariantState(next);
+  };
+
+  const setNeonPalette = (next: NeonPaletteId) => {
+    applyNeonPalette(next);
+    setNeonPaletteState(next);
+  };
+
+  const setLiteMode = (next: boolean) => {
+    applyLiteMode(next);
+    setLiteModeState(next);
+  };
+
+  const toggleLiteMode = () => {
+    setLiteMode(!liteMode);
+  };
+
   const cycleTheme = () => {
     const idx = STUDIO_THEMES.findIndex((t) => t.id === theme);
     const next = STUDIO_THEMES[(idx + 1) % STUDIO_THEMES.length].id;
@@ -254,5 +387,12 @@ export function useStudioTheme() {
     setFontSize,
     density,
     setDensity,
+    logoVariant,
+    setLogoVariant,
+    neonPalette,
+    setNeonPalette,
+    liteMode,
+    setLiteMode,
+    toggleLiteMode,
   };
 }

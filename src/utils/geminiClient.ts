@@ -71,30 +71,41 @@ async function callServerGemini<T>(payload: Record<string, unknown>): Promise<T>
     throw new Error(`Network Error (${VERCEL_GEMINI_ENDPOINT}): ${detail}`);
   }
 
+  const contentType = (response.headers.get("content-type") || "").toLowerCase();
   const rawText = await response.text();
-  if (rawText.trimStart().startsWith("<")) {
+  if (rawText.trimStart().startsWith("<") || (contentType.includes("text/html") && !contentType.includes("json"))) {
     const titleMatch = rawText.match(/<title[^>]*>([^<]+)<\/title>/i);
     const titleHint = titleMatch ? ` — ${titleMatch[1].trim()}` : "";
     throw new Error(
-      `HTTP ${response.status}: Backend route ${VERCEL_GEMINI_ENDPOINT} returned HTML instead of JSON${titleHint}. Check Netlify function deployment & redirects.`
+      `HTTP ${response.status}: Backend route ${urlHint(VERCEL_GEMINI_ENDPOINT)} HTML लौटा रहा है${titleHint}। कृपया Netlify functions और redirects जांचें।`
     );
   }
 
   const parsed = safeParseJson<T & { error?: string; details?: string }>(rawText);
   if (!parsed) {
-    const snippet = rawText.trim().slice(0, 180) || "Empty response body";
-    throw new Error(`HTTP ${response.status}: Invalid JSON from server — ${snippet}`);
+    const snippet = rawText.trim().slice(0, 140) || "Empty response body";
+    throw new Error(`HTTP ${response.status}: सर्वर से मान्य JSON नहीं मिला (${snippet})।`);
   }
 
   if (!response.ok) {
     const backendMsg = parsed.error || parsed.details || rawText.trim().slice(0, 200) || "Request failed";
+    let hint = "";
+    if (/GEMINI_API_KEY|API_KEY|missing.*key|not configured/i.test(backendMsg)) {
+      hint = " (कारण: सर्वर पर API key सेट नहीं है — कृपया पर्यावरण वेरिएबल जांचें)";
+    } else if (/quota|429|rate limit|RESOURCE_EXHAUSTED/i.test(backendMsg)) {
+      hint = " (कारण: API कोटा सीमा पूरी हुई — थोड़ी देर बाद दोबारा कोशिश करें)";
+    }
     const prefixed = /^HTTP\s+\d{3}/i.test(backendMsg)
-      ? backendMsg
-      : `HTTP ${response.status}: ${backendMsg}`;
+      ? `${backendMsg}${hint}`
+      : `HTTP ${response.status}: ${backendMsg}${hint}`;
     throw new Error(prefixed);
   }
 
   return parsed;
+}
+
+function urlHint(path: string): string {
+  return path;
 }
 
 export interface AssistantDirectReply {
