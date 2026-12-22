@@ -9,6 +9,7 @@ import {
   Code2,
   FileText,
   History,
+  Home,
   Image as ImageIcon,
   Languages,
   Lock,
@@ -86,6 +87,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   const items = useMemo<CommandItem[]>(
     () => [
+      {
+        id: "tab-home",
+        label: "Neural Circuit Home",
+        group: "Tools",
+        hint: "Dashboard & Log",
+        icon: Home,
+        onSelect: () => onSelectTab("home"),
+      },
       {
         id: "tab-assistant",
         label: "Future Verse AI Chat",
@@ -227,7 +236,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       },
       {
         id: "act-whatsnew",
-        label: "What's New in v4.1 Ultra",
+        label: "What's New in v4.2 Ultra",
         group: "Quick Actions",
         icon: Sparkles,
         onSelect: () => onOpenExtras("whatsnew"),

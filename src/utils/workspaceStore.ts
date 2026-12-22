@@ -46,7 +46,7 @@ const FAVORITES_KEY = "fv_favorites_vault_v4";
 const TRANSLATIONS_KEY = "fv_translation_history_v4";
 const CUSTOM_AGENTS_KEY = "fv_custom_agents_v4";
 const PIPELINE_HIST_KEY = "fv_pipeline_history_v4";
-const CHANGELOG_V41_KEY = "fv_seen_changelog_v4_1";
+const CHANGELOG_V42_KEY = "fv_seen_changelog_v4_2";
 const WORKSPACE_EVENT = "fv-workspace-updated";
 
 export const DEFAULT_TEMPLATES: PromptTemplate[] = [
@@ -195,17 +195,17 @@ export function addPipelineHistory(entry: Omit<PipelineHistoryEntry, "id" | "cre
   return next;
 }
 
-export function hasSeenV41Changelog(): boolean {
+export function hasSeenV42Changelog(): boolean {
   try {
-    return localStorage.getItem(CHANGELOG_V41_KEY) === "true";
+    return localStorage.getItem(CHANGELOG_V42_KEY) === "true";
   } catch {
     return true;
   }
 }
 
-export function markV41ChangelogSeen(): void {
+export function markV42ChangelogSeen(): void {
   try {
-    localStorage.setItem(CHANGELOG_V41_KEY, "true");
+    localStorage.setItem(CHANGELOG_V42_KEY, "true");
   } catch {
     // ignore
   }
@@ -229,7 +229,7 @@ export function exportFullBackupJson(): void {
     // ignore
   }
   const payload = {
-    app: "Future Verse AI ULTRA MASTER v4.1",
+    app: "Future Verse AI ULTRA MASTER v4.2",
     exportedAt: new Date().toISOString(),
     data,
   };

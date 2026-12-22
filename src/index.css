@@ -508,7 +508,7 @@ html[data-fv-density="compact"] .fv-chat-bubble {
   animation: fv-particle-drift var(--fv-p-dur, 14s) ease-in-out infinite;
 }
 
-/* 3 Selectable Neon Color Themes (v4.1 Ultra) */
+/* 3 Selectable Neon Color Themes (v4.2 Ultra) */
 html[data-fv-palette="cyber-blue"] {
   --fv-accent-1: #00f5ff;
   --fv-accent-2: #8b5cf6;
@@ -595,6 +595,54 @@ html[data-fv-lite="true"] .fv-logo-speak-ring,
 html[data-fv-lite="true"] .fv-orbit-spin,
 html[data-fv-lite="true"] .fv-orbit-spin-med,
 html[data-fv-lite="true"] .fv-orbit-spin-fast,
-html[data-fv-lite="true"] .fv-orbit-spin-rev {
+html[data-fv-lite="true"] .fv-orbit-spin-rev,
+html[data-fv-lite="true"] .fv-orb-spin,
+html[data-fv-lite="true"] .fv-orb-spin-fast,
+html[data-fv-lite="true"] .fv-orb-spin-rev,
+html[data-fv-lite="true"] .fv-circuit-flow {
   animation: none !important;
+}
+
+/* Neural Circuit Home Orb & Trace Flow (v4.2 Ultra) */
+@keyframes fv-orb-rotate-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes fv-orb-rotate-ccw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes fv-circuit-dash {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.fv-orb-spin {
+  animation: fv-orb-rotate-cw 22s linear infinite;
+}
+
+.fv-orb-spin-fast {
+  animation: fv-orb-rotate-cw 6s linear infinite;
+}
+
+.fv-orb-spin-rev {
+  animation: fv-orb-rotate-ccw 16s linear infinite;
+}
+
+.fv-circuit-flow {
+  animation: fv-circuit-dash 1.8s linear infinite;
 }

@@ -1,4 +1,4 @@
-export type StudioTab = "assistant" | "agents" | "translate" | "favorites" | "code" | "photo" | "seo" | "creator" | "metadata" | "video" | "scene4d" | "thumbnail" | "history" | "planner" | "memory";
+export type StudioTab = "home" | "assistant" | "agents" | "translate" | "favorites" | "code" | "photo" | "seo" | "creator" | "metadata" | "video" | "scene4d" | "thumbnail" | "history" | "planner" | "memory";
 
 export type CodeLanguageId =
   | "auto"
@@ -24,6 +24,8 @@ export interface CodeStudioResult {
 export type VoiceGender = "male" | "female";
 
 export type VoiceProfileId = "ai-male" | "alex" | "female";
+
+export type VoiceEngineId = "elevenlabs" | "edge" | "browser";
 
 export type ChatFolderId = "YouTube" | "Coding" | "Study" | "General";
 
@@ -187,6 +189,10 @@ export interface StudioSettings {
   language: StudioLanguage;
   voiceGender: VoiceGender;
   voiceProfile?: VoiceProfileId;
+  voiceEngine?: VoiceEngineId;
+  elevenLabsGender?: VoiceGender;
+  elevenLabsVoiceId?: string;
+  edgeVoiceId?: string;
   autoPitchSpeed?: boolean;
   voiceName: string;
   speechRate: number;

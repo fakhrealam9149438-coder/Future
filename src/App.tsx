@@ -8,11 +8,13 @@ import {
   Code2,
   FileText,
   History,
+  Home,
   Image as ImageIcon,
   Languages,
   Lock,
   Megaphone,
   Menu,
+  Mic,
   Moon,
   Palette,
   Search,
@@ -94,6 +96,7 @@ import { CreatorToolsHubView } from "./components/CreatorToolsHubView";
 import { AgentsHubView } from "./components/AgentsHubView";
 import { SmartTranslatorView } from "./components/SmartTranslatorView";
 import { FavoritesVaultView } from "./components/FavoritesVaultView";
+import { NeuralCircuitHomeView } from "./components/NeuralCircuitHomeView";
 import { CommandPaletteModal } from "./components/CommandPaletteModal";
 import { ParticleBackground, SectionCurveDivider } from "./components/ParticleBackground";
 import { ChatExtrasModal, ExtrasModalMode } from "./components/ChatExtrasModal";
@@ -106,7 +109,7 @@ import { useDailyUsage } from "./utils/usageLimits";
 import { NEON_PALETTES, STUDIO_THEMES, useStudioTheme } from "./utils/themeStore";
 import { playUiClick, useUiSound } from "./utils/uiSound";
 import { videoPackageTo4DScenes } from "./utils/videoIntent";
-import { hasSeenV41Changelog, markV41ChangelogSeen } from "./utils/workspaceStore";
+import { hasSeenV42Changelog, markV42ChangelogSeen } from "./utils/workspaceStore";
 
 const NAV_ITEMS: Array<{
   id: StudioTab;
@@ -114,6 +117,7 @@ const NAV_ITEMS: Array<{
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
+  { id: "home", label: "Neural Home", shortLabel: "Home", icon: Home },
   { id: "assistant", label: "Future Verse AI", shortLabel: "Chat", icon: Bot },
   { id: "agents", label: "15 AI Agents Studio", shortLabel: "Agents", icon: Workflow },
   { id: "translate", label: "Smart Translator", shortLabel: "Translate", icon: Languages },
@@ -130,9 +134,6 @@ const NAV_ITEMS: Array<{
   { id: "planner", label: "Planner & Export", shortLabel: "Export", icon: CalendarCheck },
   { id: "memory", label: "Memory Vault", shortLabel: "Memory", icon: Brain },
 ];
-
-// Clean 5-item mobile bottom navigation bar
-const MOBILE_BOTTOM_TABS: StudioTab[] = ["assistant", "agents", "scene4d", "photo", "history"];
 
 export default function App() {
   const { isDevMode } = useDailyUsage();
@@ -152,8 +153,9 @@ export default function App() {
   const { soundEnabled, toggleSound } = useUiSound();
   const activeThemeMeta = STUDIO_THEMES.find((t) => t.id === theme) || STUDIO_THEMES[0];
   const [settings, setSettings] = useState<StudioSettings>(() => loadStudioSettings());
-  const [activeTab, setActiveTab] = useState<StudioTab>("assistant");
+  const [activeTab, setActiveTab] = useState<StudioTab>("home");
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [settingsSection, setSettingsSection] = useState<"all" | "voice">("all");
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [commandOpen, setCommandOpen] = useState<boolean>(false);
   const [assistantSpeaking, setAssistantSpeaking] = useState<boolean>(false);
@@ -161,14 +163,26 @@ export default function App() {
   const [dismissedBanner, setDismissedBanner] = useState<string>("");
   const [translateSeedText, setTranslateSeedText] = useState<string>("");
 
-  // Show dismissible What's New v4.1 Ultra popup once per user
+  // Show dismissible What's New v4.2 Ultra popup once per user
   useEffect(() => {
-    if (!hasSeenV41Changelog()) {
+    if (!hasSeenV42Changelog()) {
       const t = window.setTimeout(() => {
         setExtrasModal("whatsnew");
       }, 600);
       return () => window.clearTimeout(t);
     }
+  }, []);
+
+  // Sync Neural Orb & AI Logo speaking state with Triple Voice Engine playback anywhere in app
+  useEffect(() => {
+    const onVoiceState = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ speaking?: boolean }>).detail;
+      if (detail && typeof detail.speaking === "boolean") {
+        setAssistantSpeaking(detail.speaking);
+      }
+    };
+    window.addEventListener("fv-voice-engine-state", onVoiceState);
+    return () => window.removeEventListener("fv-voice-engine-state", onVoiceState);
   }, []);
 
   useEffect(() => {
@@ -470,9 +484,6 @@ export default function App() {
   });
 
   const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
-  const mobileBottomItems = MOBILE_BOTTOM_TABS.filter((id) =>
-    visibleNavItems.some((item) => item.id === id)
-  ).map((id) => NAV_ITEMS.find((item) => item.id === id)!);
   const langLabel =
     settings.language === "Hindi"
       ? "हिंदी"
@@ -741,12 +752,12 @@ export default function App() {
                 playUiClick();
                 setExtrasModal("whatsnew");
               }}
-              title="What's New in Future Verse AI v4.1 Ultra"
-              aria-label="What's New v4.1 Ultra"
+              title="What's New in Future Verse AI v4.2 Ultra"
+              aria-label="What's New v4.2 Ultra"
               className="hidden md:inline-flex px-2.5 py-1.5 rounded-xl bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/35 text-[11px] font-medium text-fuchsia-700 dark:text-fuchsia-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer items-center gap-1 fv-tactile"
             >
               <Sparkles className="w-3.5 h-3.5 text-fuchsia-500 dark:text-fuchsia-300" />
-              <span>v4.1 Ultra</span>
+              <span>v4.2 Ultra</span>
             </button>
             <button
               type="button"
@@ -795,6 +806,24 @@ export default function App() {
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+          )}
+
+          {activeTab === "home" && (
+            <NeuralCircuitHomeView
+              settings={settings}
+              memoryFactsCount={memoryVault.facts.length}
+              isSpeaking={assistantSpeaking}
+              onSpeakingChange={setAssistantSpeaking}
+              onOpenMemory={() => setActiveTab("memory")}
+              onOpenAgents={() => setActiveTab("agents")}
+              onOpenSoul={() => setActiveTab("assistant")}
+              onOpenChat={() => setActiveTab("assistant")}
+              onOpenTranslate={() => setActiveTab("translate")}
+              onOpenSettings={() => {
+                setSettingsSection("all");
+                setSettingsOpen(true);
+              }}
+            />
           )}
 
           {activeTab === "assistant" && (
@@ -978,28 +1007,71 @@ export default function App() {
         )}
       </div>
 
-      {/* Clean 5-Item Mobile Bottom Navigation Bar (Liquid Glass) */}
+      {/* Clean 5-Item Mobile Bottom Navigation Bar: Home, Chat, Voice, Translate, Settings */}
       <nav
         aria-label="मोबाइल स्टूडियो टैब"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[60px] fv-liquid-glass border-t border-[var(--fv-border)] grid grid-cols-5"
       >
-        {mobileBottomItems.map((item) => {
+        {(
+          [
+            {
+              key: "home",
+              label: "Home",
+              icon: Home,
+              active: activeTab === "home",
+              onClick: () => setActiveTab("home"),
+            },
+            {
+              key: "chat",
+              label: "Chat",
+              icon: Bot,
+              active: activeTab === "assistant",
+              onClick: () => setActiveTab("assistant"),
+            },
+            {
+              key: "voice",
+              label: "Voice",
+              icon: Mic,
+              active: settingsOpen && settingsSection === "voice",
+              onClick: () => {
+                setSettingsSection("voice");
+                setSettingsOpen(true);
+              },
+            },
+            {
+              key: "translate",
+              label: "Translate",
+              icon: Languages,
+              active: activeTab === "translate",
+              onClick: () => setActiveTab("translate"),
+            },
+            {
+              key: "settings",
+              label: "Settings",
+              icon: SettingsIcon,
+              active: settingsOpen && settingsSection === "all",
+              onClick: () => {
+                setSettingsSection("all");
+                setSettingsOpen(true);
+              },
+            },
+          ] as const
+        ).map((item) => {
           const Icon = item.icon;
-          const active = activeTab === item.id;
           return (
             <button
-              key={item.id}
+              key={item.key}
               type="button"
               onClick={() => {
                 playUiClick();
-                setActiveTab(item.id);
+                item.onClick();
               }}
               className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium px-1 transition-colors fv-tactile ${
-                active ? "text-cyan-500 dark:text-cyan-300" : "text-[var(--fv-text-muted)]"
+                item.active ? "text-cyan-500 dark:text-cyan-300" : "text-[var(--fv-text-muted)]"
               }`}
             >
-              <Icon className={`w-4 h-4 ${active ? "text-cyan-500 dark:text-cyan-300" : ""}`} />
-              <span className="truncate max-w-full">{item.shortLabel}</span>
+              <Icon className={`w-4 h-4 ${item.active ? "text-cyan-500 dark:text-cyan-300" : ""}`} />
+              <span className="truncate max-w-full">{item.label}</span>
             </button>
           );
         })}
@@ -1009,12 +1081,16 @@ export default function App() {
       <SettingsModal
         isOpen={settingsOpen}
         settings={settings}
+        initialSection={settingsSection}
         memoryFactsCount={memoryVault.facts.length}
         onClearMemory={async () => {
           const fresh = await clearMemoryVault();
           setMemoryVault(fresh);
         }}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsSection("all");
+        }}
         onSave={handleSaveSettings}
         onResetAll={handleResetAll}
       />
@@ -1024,7 +1100,7 @@ export default function App() {
         language={settings.language}
         onClose={() => {
           if (extrasModal === "whatsnew") {
-            markV41ChangelogSeen();
+            markV42ChangelogSeen();
           }
           setExtrasModal(null);
         }}

@@ -7,6 +7,8 @@ import { GoogleGenAI } from "@google/genai";
 import { processYouTubeRequest } from "./api/youtube.js";
 import { processVideoRequest } from "./api/video.js";
 import { processGeminiRequest } from "./api/gemini.js";
+import { processElevenLabsRequest } from "./api/elevenlabs.js";
+import { processEdgeTtsRequest } from "./api/edge-tts.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1488,6 +1490,26 @@ app.post("/api/video", async (req, res) => {
     res.status(out.status).json(out.payload);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Video studio error." });
+  }
+});
+
+// ElevenLabs Human (Ultra) TTS (mirrors netlify/functions/elevenlabs.js)
+app.post("/api/elevenlabs", async (req, res) => {
+  try {
+    const out = await processElevenLabsRequest(req.body ?? {}, process.env);
+    res.status(out.status).json(out.payload);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "ElevenLabs TTS error." });
+  }
+});
+
+// Microsoft Edge Neural TTS (mirrors netlify/functions/edge-tts.js)
+app.post("/api/edge-tts", async (req, res) => {
+  try {
+    const out = await processEdgeTtsRequest(req.body ?? {});
+    res.status(out.status).json(out.payload);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Edge Neural TTS error." });
   }
 });
 

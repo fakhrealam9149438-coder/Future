@@ -87,7 +87,7 @@ export async function generateAndDownloadShareCard(rawText: string): Promise<"sh
   ctx.fillText("Future Verse AI", 220, 136);
   ctx.fillStyle = "#67e8f9";
   ctx.font = "500 22px system-ui, sans-serif";
-  ctx.fillText("ULTRA MASTER · v4.1", 220, 174);
+  ctx.fillText("ULTRA MASTER · v4.2", 220, 174);
 
   // Inner glass card
   ctx.fillStyle = "rgba(15, 23, 42, 0.72)";

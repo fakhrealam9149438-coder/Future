@@ -19,18 +19,34 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { StudioLanguage, StudioSettings, VoiceGender, VoiceProfileId } from "../types/studio";
+import {
+  StudioLanguage,
+  StudioSettings,
+  VoiceEngineId,
+  VoiceGender,
+  VoiceProfileId,
+} from "../types/studio";
 import { verifyDeveloperPasscode } from "../utils/geminiClient";
 import {
+  EDGE_NEURAL_VOICES,
   formatVoiceOptionLabel,
   loadAutoPitchSpeed,
+  loadEdgeVoiceId,
+  loadElevenLabsGender,
+  loadElevenLabsVoiceId,
+  loadVoiceEngine,
   loadVoiceProfile,
   resolveVoicePlaybackConfig,
   saveAutoPitchSpeed,
+  saveEdgeVoiceId,
+  saveElevenLabsGender,
+  saveElevenLabsVoiceId,
+  saveVoiceEngine,
   saveVoiceProfile,
   sortVoicesForSelector,
   speakWithStudioVoice,
   stopStudioVoice,
+  VOICE_ENGINE_OPTIONS,
   VOICE_PROFILES,
 } from "../utils/hindiVoice";
 import {
@@ -49,6 +65,7 @@ interface SettingsModalProps {
   isOpen: boolean;
   settings: StudioSettings;
   memoryFactsCount: number;
+  initialSection?: "all" | "voice";
   onClearMemory: () => Promise<void> | void;
   onClose: () => void;
   onSave: (next: StudioSettings) => void;
@@ -59,6 +76,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   settings,
   memoryFactsCount,
+  initialSection = "all",
   onClearMemory,
   onClose,
   onSave,
@@ -89,18 +107,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [backupNotice, setBackupNotice] = useState<string>("");
+  const [voiceNotice, setVoiceNotice] = useState<string>("");
+  const [testPitch, setTestPitch] = useState<number>(0.72);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const voiceSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setDraft({
       ...settings,
+      voiceEngine: settings.voiceEngine || loadVoiceEngine(),
+      elevenLabsGender: settings.elevenLabsGender || loadElevenLabsGender(),
+      elevenLabsVoiceId: settings.elevenLabsVoiceId ?? loadElevenLabsVoiceId(),
+      edgeVoiceId: settings.edgeVoiceId || loadEdgeVoiceId(),
       voiceProfile: settings.voiceProfile || loadVoiceProfile(),
       autoPitchSpeed:
         typeof settings.autoPitchSpeed === "boolean"
           ? settings.autoPitchSpeed
           : loadAutoPitchSpeed(),
     });
-  }, [settings, isOpen]);
+    setTestPitch(settings.voiceGender === "female" ? 1.12 : 0.72);
+    setVoiceNotice("");
+    if (isOpen && initialSection === "voice") {
+      window.setTimeout(() => {
+        voiceSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    }
+  }, [settings, isOpen, initialSection]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -116,9 +148,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!isOpen) return null;
 
+  const activeEngine: VoiceEngineId = draft.voiceEngine || loadVoiceEngine();
   const activeProfileId: VoiceProfileId = draft.voiceProfile || loadVoiceProfile();
   const autoPitchSpeed =
     typeof draft.autoPitchSpeed === "boolean" ? draft.autoPitchSpeed : loadAutoPitchSpeed();
+
+  const handleEngineChange = (engine: VoiceEngineId) => {
+    saveVoiceEngine(engine);
+    setVoiceNotice("");
+    setDraft((prev) => ({ ...prev, voiceEngine: engine }));
+  };
+
+  const handleElevenLabsGenderChange = (gender: VoiceGender) => {
+    saveElevenLabsGender(gender);
+    setDraft((prev) => ({ ...prev, elevenLabsGender: gender, voiceGender: gender }));
+  };
+
+  const handleElevenLabsVoiceIdChange = (voiceId: string) => {
+    saveElevenLabsVoiceId(voiceId);
+    setDraft((prev) => ({ ...prev, elevenLabsVoiceId: voiceId }));
+  };
+
+  const handleEdgeVoiceChange = (voiceId: string) => {
+    saveEdgeVoiceId(voiceId);
+    const meta = EDGE_NEURAL_VOICES.find((v) => v.id === voiceId);
+    setDraft((prev) => ({
+      ...prev,
+      edgeVoiceId: voiceId,
+      voiceGender: meta ? meta.gender : prev.voiceGender,
+    }));
+  };
 
   const handleProfileChange = (profileId: VoiceProfileId) => {
     const profile = VOICE_PROFILES.find((p) => p.id === profileId) || VOICE_PROFILES[0];
@@ -128,6 +187,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch {
       // ignore
     }
+    setTestPitch(profile.gender === "female" ? 1.12 : profile.basePitch);
     setDraft((prev) => ({
       ...prev,
       voiceProfile: profileId,
@@ -146,6 +206,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleToggleAutoPitchSpeed = (enabled: boolean) => {
     saveAutoPitchSpeed(enabled);
     setDraft((prev) => ({ ...prev, autoPitchSpeed: enabled }));
+  };
+
+  const runVoiceSampleTest = (gender: VoiceGender) => {
+    setVoiceNotice("");
+    const clampedMalePitch = Math.max(0.62, Math.min(0.85, testPitch));
+    const sampleSettings: StudioSettings = {
+      ...draft,
+      voiceGender: gender,
+      voiceProfile: gender === "female" ? "female" : activeProfileId === "alex" ? "alex" : "ai-male",
+      elevenLabsGender: gender,
+      edgeVoiceId:
+        gender === "female"
+          ? draft.language === "English"
+            ? "en-IN-NeerjaNeural"
+            : "hi-IN-SwaraNeural"
+          : draft.language === "English"
+          ? "en-IN-PrabhatNeural"
+          : "hi-IN-MadhurNeural",
+      speechPitch: gender === "female" ? Math.max(1.04, testPitch) : clampedMalePitch,
+      speechRate: gender === "female" ? 1.0 : 0.96,
+      autoPitchSpeed: false,
+    };
+    speakWithStudioVoice({
+      text:
+        gender === "female"
+          ? "नमस्ते! मैं Future Verse AI हूँ — यह प्राकृतिक महिला आवाज़ का लाइव टेस्ट है।"
+          : "नमस्ते! मैं Future Verse AI हूँ — यह गहरी पुरुष आवाज़ का लाइव टेस्ट है।",
+      settings: sampleSettings,
+      onFallbackNotice: (notice) => setVoiceNotice(notice),
+    });
   };
 
   const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -224,31 +314,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-7">
-          {/* आवाज़ और Voice Engine v4.1 */}
-          <section className="space-y-4">
+          {/* आवाज़ और Triple Voice Engine v4.2 */}
+          <section ref={voiceSectionRef} className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
                 <Volume2 className="w-4 h-4 text-cyan-400" />
-                <h3>Voice Engine v4.1 (Hindi / English)</h3>
+                <h3>Triple Voice Engine v4.2 (Ultra)</h3>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() =>
-                    speakWithStudioVoice({
-                      text:
-                        activeProfileId === "female"
-                          ? "नमस्ते! मैं Future Verse AI हूँ — यह प्राकृतिक महिला आवाज़ का टेस्ट है!"
-                          : activeProfileId === "alex"
-                          ? "नमस्ते! मैं Alex हूँ — यह गहरी सिनेमैटिक आवाज़ का टेस्ट है।"
-                          : "नमस्ते! मैं Future Verse AI हूँ — अरे कमाल है, यह फ्रेंडली AI Male आवाज़ का टेस्ट है!",
-                      settings: draft,
-                    })
-                  }
+                  onClick={() => runVoiceSampleTest("male")}
                   className="px-2.5 py-1 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] font-medium text-cyan-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Volume2 className="w-3 h-3" />
-                  <span>Test Voice</span>
+                  <span>Test Male</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runVoiceSampleTest("female")}
+                  className="px-2.5 py-1 rounded-md bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/35 text-[11px] font-medium text-fuchsia-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Volume2 className="w-3 h-3" />
+                  <span>Test Female</span>
                 </button>
                 <button
                   type="button"
@@ -259,6 +347,119 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span>Stop</span>
                 </button>
               </div>
+            </div>
+
+            {/* 3-Pill Triple Voice Engine Switcher */}
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[#CBD5E1]">Voice Engine Mode (Auto-Fallback Active)</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {VOICE_ENGINE_OPTIONS.map((opt) => {
+                  const active = activeEngine === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleEngineChange(opt.id)}
+                      className={`px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        active
+                          ? "bg-gradient-to-br from-cyan-500/20 to-violet-600/20 border-cyan-400 text-white shadow-md shadow-cyan-500/15"
+                          : "bg-[#070A12] border-white/[0.08] text-[#CBD5E1] hover:border-white/25"
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold truncate">{opt.label}</span>
+                      <span className="block text-[10px] font-mono text-cyan-300/90 mt-0.5">
+                        {opt.badge}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {voiceNotice && (
+                <p className="text-[11px] text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded-lg px-3 py-1.5">
+                  {voiceNotice}
+                </p>
+              )}
+            </div>
+
+            {/* ElevenLabs Controls */}
+            {activeEngine === "elevenlabs" && (
+              <div className="rounded-xl bg-[#070A12] border border-cyan-400/25 p-3.5 space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  {(["male", "female"] as const).map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => handleElevenLabsGenderChange(g)}
+                      className={`py-2 px-3 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        (draft.elevenLabsGender || draft.voiceGender) === g
+                          ? "bg-cyan-500/20 border-cyan-400 text-white"
+                          : "bg-black/30 border-white/10 text-[#94A3B8] hover:text-white"
+                      }`}
+                    >
+                      {g === "male" ? "Male Preset (Adam)" : "Female Preset (Rachel)"}
+                    </button>
+                  ))}
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#CBD5E1] mb-1">
+                    Custom ElevenLabs Voice ID (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.elevenLabsVoiceId || ""}
+                    onChange={(e) => handleElevenLabsVoiceIdChange(e.target.value)}
+                    placeholder="Leave blank for default preset voice ID"
+                    className="w-full px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-white placeholder:text-[#64748B] focus:border-cyan-400 focus:outline-none"
+                  />
+                  <p className="mt-1 text-[10px] text-[#64748B]">
+                    Uses ELEVENLABS_API_KEY on server. Auto-falls back to Edge Neural → Browser if unavailable.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Edge Neural Controls */}
+            {activeEngine === "edge" && (
+              <div className="rounded-xl bg-[#070A12] border border-cyan-400/25 p-3.5 space-y-2">
+                <label className="block text-xs font-medium text-[#CBD5E1]">
+                  Edge Neural Voice (Free &amp; Unlimited)
+                </label>
+                <select
+                  value={draft.edgeVoiceId || (draft.voiceGender === "female" ? "hi-IN-SwaraNeural" : "hi-IN-MadhurNeural")}
+                  onChange={(e) => handleEdgeVoiceChange(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-black/40 border border-white/10 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                >
+                  {EDGE_NEURAL_VOICES.map((ev) => (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.label} · {ev.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Pitch Test Slider */}
+            <div className="rounded-xl bg-[#070A12] border border-white/[0.08] p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs text-[#CBD5E1]">
+                <span>Pitch Test Slider (Male clamped 0.62–0.85)</span>
+                <span className="font-mono tabular-nums text-cyan-300">{testPitch.toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.62}
+                max={1.25}
+                step={0.01}
+                value={testPitch}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setTestPitch(val);
+                  setDraft((prev) => ({
+                    ...prev,
+                    speechPitch: prev.voiceGender === "male" ? Math.max(0.62, Math.min(0.85, val)) : val,
+                  }));
+                }}
+                className="w-full accent-cyan-400"
+              />
             </div>
 
             <div className="space-y-2">
@@ -345,6 +546,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   सक्रिय आवाज़: {voiceConfig.voice.name} ({voiceConfig.voice.lang}) · पिच{" "}
                   {voiceConfig.pitch.toFixed(2)} · गति {voiceConfig.rate.toFixed(2)}x
                   {voiceConfig.fallbackTuningActive ? " (ऑटो डीप ट्यूनिंग)" : ""}
+                </p>
+              )}
+              {voiceConfig.deepMaleFallbackHint && (
+                <p className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/12 border border-amber-400/35 text-[11px] font-medium text-amber-200">
+                  {voiceConfig.deepMaleFallbackHint}
                 </p>
               )}
             </div>
@@ -476,7 +682,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <hr className="border-white/[0.07]" />
 
-          {/* #28 + v4.1 Pure-Symbol Logo, 3 Neon Palettes, Lite Mode & UI Customization */}
+          {/* #28 + v4.2 Pure-Symbol Logo, 3 Neon Palettes, Lite Mode & UI Customization */}
           <section className="space-y-4">
             <div className="flex items-center gap-2 text-sm font-semibold text-white">
               <Palette className="w-4 h-4 text-cyan-400" />

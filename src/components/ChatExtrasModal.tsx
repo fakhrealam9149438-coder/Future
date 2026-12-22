@@ -28,14 +28,13 @@ interface ChatExtrasModalProps {
 }
 
 const WHATS_NEW_ITEMS = [
+  "Neural Circuit Home Dashboard: Pure HTML/CSS/SVG dark-neon dashboard with MEMORY, SKILLS (15 Agents), SOUL, SETTINGS circuit buttons, reactive dotted Neural Orb, Intelligence Brief & live System Log.",
+  "Triple Voice Engine v4.2: ElevenLabs Human (Ultra), Edge Neural (Free & Unlimited), and Browser Voice (Offline) with smart auto-fallback chain & Stop Speaking.",
+  "Strict Android Chrome Male/Female Voice Fix: Smart Hindi/English male priority, deep male pitch fallback (0.72 / 0.96x) with clamped 0.62–0.85 male pitch range, Pitch Test Slider & Test Male/Female buttons.",
   "Pure-Symbol Animated AI Logo (Infinity Prism & 4-Point Quantum Star) + 3 Neon Themes (Cyber Blue, Royal Gold, Neon Red) & Lite Mode.",
-  "Voice Engine v4.1: AI Male, Alex & Natural Female profiles with mood-reactive Auto Pitch & Auto Speed.",
   "Ultra 15-Agent Autonomous Studio v2.0 with 6-step chain-memory pipeline, Regenerate Step, Send to Thumbnail & Custom Agent Builder.",
-  "Universal Smart Translator tab (17 languages + Custom, Auto-Detect, Swap, Voice Mic & Listen) + per-reply Translate button.",
-  "Smart Chat Upgrades: Magic Prompt Improver (✨), Quick Templates Bar, Chat Folders, Star/Favorites Vault (⭐), Instant Language Switcher & Full Backup (.json).",
-  "Pro Thumbnail Studio: Cover/Fit upload, 2-color custom gradient, quick stamps incl. AI Logo stamp, AI Suggest Text & Colors, and YouTube Dark/Light preview.",
-  "Video Director v4.1: Copy All Scenes, safe Google Vids link fallback & saved Storyboard history.",
-  "Smart JSON Error Shield with concise Hindi fallback hints, Retry button & 8192 max tokens with Continue Answer.",
+  "Universal Smart Translator (17 languages + Custom, Swap, Voice Mic & Triple Voice Listen) + Favorites Vault & Full Backup (.json).",
+  "Mobile bottom navigation updated cleanly to: Home, Chat, Voice, Translate, Settings.",
 ];
 
 export const ChatExtrasModal: React.FC<ChatExtrasModalProps> = ({
@@ -146,7 +145,7 @@ export const ChatExtrasModal: React.FC<ChatExtrasModalProps> = ({
               {mode === "quiz" && "Student Quiz Master"}
               {mode === "story" && "Interactive Story Game"}
               {mode === "profile" && "Creator Profile & Badges"}
-              {mode === "whatsnew" && "What's New in Future Verse v4.1 Ultra"}
+              {mode === "whatsnew" && "What's New in Future Verse v4.2 Ultra"}
             </h3>
           </div>
           <button
@@ -431,7 +430,7 @@ export const ChatExtrasModal: React.FC<ChatExtrasModalProps> = ({
           {mode === "whatsnew" && (
             <div className="space-y-3">
               <p className="text-xs text-[#94A3B8]">
-                Future Verse AI — ULTRA MASTER v4.1 Upgrade by <span className="text-cyan-300 font-semibold">Ayan (अयान)</span>
+                Future Verse AI — ULTRA MASTER v4.2 (Triple Voice Edition) by <span className="text-cyan-300 font-semibold">Ayan (अयान)</span>
               </p>
               <ul className="space-y-2">
                 {WHATS_NEW_ITEMS.map((item, idx) => (
